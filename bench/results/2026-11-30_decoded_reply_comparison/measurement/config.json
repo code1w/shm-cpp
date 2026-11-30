@@ -1,0 +1,23 @@
+{
+  "bytes": 1024,
+  "batch_min": 1,
+  "batch_max": 128,
+  "rounds": 5,
+  "seconds": 5,
+  "warmup": 1,
+  "cpus": [
+    9,
+    13
+  ],
+  "stride": 64,
+  "binaries": {
+    "bench_async_server": "a9c701670511701bd16ed17f7eb0b7b6891c7daa83dfcdbd12a83225ff2fc43d",
+    "bench_async_echo": "bb5f75d8d39cf11892ace8e9afef0c06c8fe5246a2acaf8c8ea353b9dc81013d",
+    "bench_decoded_server": "e6d23ed3cdb3f80b616235a5eefe8ac001b593f78cf7996c7cfd5ef291b9546b",
+    "bench_acceptance": "08e06ea48e251b76cdb93a773f5f1c792a661e7bea74fbdfa1f9147f99d0f899"
+  },
+  "framing": "legacy: POD+4B tag; native: POD+4B tag+8B message header",
+  "send_path": "legacy SendCmd / native try_send_message; native falls back to async_send on backpressure",
+  "receive_path": "hybrid: persistent callback, contiguous snapshot drain, batched read commit, no message completion",
+  "legacy_binary": "/tmp/shm-busy-branch-build/bench_acceptance"
+}

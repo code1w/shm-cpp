@@ -20,8 +20,9 @@ def native(args, out, mode, repeat, seed):
     label = f'r{repeat}-{mode}'
     busy = int(mode.endswith('busy'))
     build=args.previous_build if mode.startswith('previous') else args.build
+    server_binary='bench_decoded_server' if mode.startswith('decoded') else 'bench_async_server'
     commands = {
-        'server': ['taskset','-c',str(args.server_cpu),str(build/'bench_async_server'),str(socket),str(busy)],
+        'server': ['taskset','-c',str(args.server_cpu),str(build/server_binary),str(socket),str(busy)],
         'client': ['taskset','-c',str(args.client_cpu),str(build/'bench_async_echo'),str(socket),str(busy),'128',str(args.seconds),str(seed)]}
     handles = []
     children = {}
@@ -64,10 +65,12 @@ def main():
     parser.add_argument('--server-cpu',type=int,default=1);parser.add_argument('--client-cpu',type=int,default=3)
     parser.add_argument('--previous-build',type=Path)
     parser.add_argument('--legacy-binary',type=Path,help='Use an independently built legacy/busy branch binary')
+    parser.add_argument('--decoded-reply',action='store_true',help='Also compare POD decode-then-encode replies')
     args=parser.parse_args();args.build=args.build.resolve();out=args.output
     if args.previous_build:args.previous_build=args.previous_build.resolve()
     legacy=args.legacy_binary.resolve() if args.legacy_binary else args.build/'bench_acceptance'
     binaries=['bench_async_server','bench_async_echo']
+    if args.decoded_reply:binaries.append('bench_decoded_server')
     if (out.exists() or args.rounds<1 or args.seconds<=0 or args.server_cpu==args.client_cpu
         or not legacy.is_file() or any(not (args.build/b).is_file() for b in binaries)
         or (args.previous_build and any(not (args.previous_build/b).is_file() for b in ['bench_async_server','bench_async_echo']))): return 2
@@ -86,6 +89,7 @@ def main():
     (out/'config.json').write_text(json.dumps(config,indent=2)+'\n')
     modes=['legacy-shm-eventfd','hybrid-shm-eventfd','legacy-shm-busy','hybrid-shm-busy']
     if args.previous_build:modes+=['previous-shm-eventfd','previous-shm-busy']
+    if args.decoded_reply:modes+=['decoded-shm-eventfd','decoded-shm-busy']
     samples=[]
     args.binary=str(legacy);args.smoke=False;args.quiet_progress=True;args.stride=64
     for repeat in range(1,args.rounds+1):

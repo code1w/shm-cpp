@@ -3,6 +3,9 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#ifdef SHM_ECHO_DECODE_REPLY
+#include "async_echo_message.hpp"
+#endif
 
 namespace {
 shm::io_context* signal_context = nullptr;
@@ -25,6 +28,9 @@ struct session
     uint64_t generation     = 0;
     bool retry_pending      = false;
     shm::acceptor* listener = nullptr;
+#ifdef SHM_ECHO_DECODE_REPLY
+    AsyncEchoMessage decoded{};
+#endif
     explicit session(shm::io_context& context) noexcept : peer(context), retry(context) {}
     void accept() noexcept
     {
@@ -60,7 +66,7 @@ struct session
                     accept();
                     return shm::ErrorCode::kOk;
                 }
-                const auto sent = peer.try_send(message.bytes);
+                const auto sent = reply(message);
                 if (sent == shm::ErrorCode::kWouldBlock)
                 {
                     // The frame is not consumed. Retry it after write-side space
@@ -101,6 +107,18 @@ struct session
             });
         if (ec != shm::ErrorCode::kOk)
             failure(ec);
+    }
+    shm::ErrorCode reply(shm::message_view message) noexcept
+    {
+#ifdef SHM_ECHO_DECODE_REPLY
+        // Reuse one POD object, just as the legacy decoder reuses its package.
+        const auto decoded_result = shm::pod_message_codec<AsyncEchoMessage>{}.decode(message.bytes, decoded);
+        if (decoded_result != shm::ErrorCode::kOk)
+            return decoded_result;
+        return peer.try_send_message(decoded);
+#else
+        return peer.try_send(message.bytes);
+#endif
     }
     void failure(shm::ErrorCode ec) noexcept
     {
