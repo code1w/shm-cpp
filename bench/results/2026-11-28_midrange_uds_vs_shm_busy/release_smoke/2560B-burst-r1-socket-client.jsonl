@@ -1,0 +1,7 @@
+{"role":"socket_buffers","send":425984,"receive":425984,"coalesce":true}
+{"role":"client_connected","session":1,"time_ns":101963609666663216}
+{"role":"result","session":1,"bytes":2560,"batch":64,"gap_us":0,"messages":200709,"seconds":0.300038109,"msg_s":668945.024,"samples":3238,"p50_ns":49664,"p99_ns":97280,"p999_ns":113664,"max_ns":432375,"full_checks":3238,"errors":0}
+{"role":"batch_stats","minimum":1,"maximum":64,"seed":591783841,"batches":6227,"messages":200709,"prefix_count":256,"prefix_hash":14392411231996491064,"counts":[0,74,102,103,101,96,102,104,103,109,86,91,103,102,105,117,86,108,105,112,114,90,94,86,91,72,86,112,96,98,99,118,92,108,97,100,100,93,100,95,113,84,102,72,107,97,89,85,92,94,87,102,102,95,95,87,110,94,84,106,94,95,99,94,98]}
+{"role":"socket_io","send_calls":6227,"short_writes":0,"write_eagain":0,"recv_calls":13768}
+{"role":"client_close","unexpected":false,"time_ns":101963609966750376}
+{"role":"client_final","completed":true,"failed":false,"sessions":1,"close_events":1,"received":200709,"base_fds":4,"final_fds":4,"ring_maps":0}

@@ -42,6 +42,8 @@ def run_case(args, out, size, low, high, profile, mode, repeat, position, seed):
     handles, children = [], []
     flags = ['--transport', 'socket' if mode == 'socket' else 'shm', '--busy-poll', int(mode == 'shm-busy'),
              '--bytes', size, '--batch', high, '--batch-min', low, '--seed', seed, '--single-type', 1]
+    if getattr(args, 'quiet_progress', False):
+        flags += ['--quiet-progress', 1]
 
     def launch(role, extra):
         logfile = out / (label + '-' + role + '.jsonl')
@@ -65,7 +67,7 @@ def run_case(args, out, size, low, high, profile, mode, repeat, position, seed):
         time.sleep(.02)
     valid, result = False, None
     if ready:
-        stride = 64 if size <= 4096 else 16 if size < 65536 else 1
+        stride = getattr(args, 'stride', None) or (64 if size <= 4096 else 16 if size < 65536 else 1)
         client, client_log = launch('client', ['--stride', stride, '--warmup', 0 if args.smoke else 1,
                                               '--seconds', .3 if args.smoke else args.seconds])
         valid = wait_child(client, time.monotonic() + args.seconds + 20)

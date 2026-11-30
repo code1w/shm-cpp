@@ -59,7 +59,7 @@ struct Histogram {
         return max;
     }
 };
-struct Options { std::string role,path,transport="shm";int bytes=16,batch=64,batch_min=0,gap_us=0,sessions=1,stride=64,reconnect=0;double seconds=10,warmup=1;uint64_t messages=0,seed=1;bool single_type=false,busy_poll=false; };
+struct Options { std::string role,path,transport="shm";int bytes=16,batch=64,batch_min=0,gap_us=0,sessions=1,stride=64,reconnect=0;double seconds=10,warmup=1;uint64_t messages=0,seed=1;bool single_type=false,busy_poll=false,quiet_progress=false; };
 template<class T> std::any Make() { T p{};for(size_t i=0;i<sizeof(p.data);++i)p.data[i]=static_cast<unsigned char>(i*131+17);return p; }
 template<class T> void SetSeq(std::any& a,uint64_t seq) { std::any_cast<T&>(a).seq=seq; }
 template<class T> uint64_t Verify(const std::any& a,bool full) {
@@ -88,6 +88,16 @@ static PayloadOps SelectPayload(int bytes) {
         case 1024:return Ops<1024>();
         case 2048:return Ops<2048>();
         case 3072:return Ops<3072>();
+        case 768:return Ops<768>();
+        case 1280:return Ops<1280>();
+        case 1536:return Ops<1536>();
+        case 1792:return Ops<1792>();
+        case 2304:return Ops<2304>();
+        case 2560:return Ops<2560>();
+        case 2816:return Ops<2816>();
+        case 3328:return Ops<3328>();
+        case 3584:return Ops<3584>();
+        case 3840:return Ops<3840>();
         case 4096:return Ops<4096>();
         case 8192:return Ops<8192>();
         case 16384:return Ops<16384>();
@@ -113,7 +123,7 @@ static int Run(const Options& o) {
             server.SetMessageCallback([&](const comm::TcpConnPtr& c,const std::any& p){if(!c->SendCmd(p)){++send_failures;c->Close();return;}++replies;});
             REQUIRE(server.Start());int timer=-1;
             REQUIRE(loop.AddTimer(1000,[&](int fd,short){shm::EventLoop::DrainTimerfd(fd);
-                std::printf("{\"role\":\"server_tick\",\"active\":%d,\"opened\":%llu,\"closed\":%llu,\"replies\":%llu,\"send_failures\":%llu,\"fds\":%zu,\"ring_maps\":%zu}\n",active,(unsigned long long)opened,(unsigned long long)closed,(unsigned long long)replies,(unsigned long long)send_failures,Fds(),Maps());std::fflush(stdout);
+                if(!o.quiet_progress) std::printf("{\"role\":\"server_tick\",\"active\":%d,\"opened\":%llu,\"closed\":%llu,\"replies\":%llu,\"send_failures\":%llu,\"fds\":%zu,\"ring_maps\":%zu}\n",active,(unsigned long long)opened,(unsigned long long)closed,(unsigned long long)replies,(unsigned long long)send_failures,Fds(),Maps());if(!o.quiet_progress)std::fflush(stdout);
                 if(stopping)loop.Stop();},&timer)==shm::ErrorCode::kOk);
             std::puts("{\"role\":\"ready\"}");std::fflush(stdout);
             REQUIRE(loop.Run(100)==shm::ErrorCode::kOk);server.Stop();
@@ -159,7 +169,7 @@ static int Run(const Options& o) {
             ++received;
             if(received!=sent)return;
             uint64_t now=Now();
-            if(now-last_tick>=1000000000ULL) {std::printf("{\"role\":\"client_tick\",\"session\":%d,\"replies\":%llu}\n",session,(unsigned long long)received);std::fflush(stdout);last_tick=now;}
+            if(now-last_tick>=1000000000ULL) {if(!o.quiet_progress)std::printf("{\"role\":\"client_tick\",\"session\":%d,\"replies\":%llu}\n",session,(unsigned long long)received);if(!o.quiet_progress)std::fflush(stdout);last_tick=now;}
             if(o.messages?received>=o.messages:(measuring&&now>=phase_end)) {
                 end=now;completed=true;closing=true;
                 double seconds=double(end-start)/1e9;
@@ -194,7 +204,7 @@ int main(int argc,char** argv) {
     Options o;
     REQUIRE(argc>=3);o.role=argv[1];o.path=argv[2];
     for(int i=3;i<argc;++i) { REQUIRE(i+1<argc);std::string k=argv[i];const char* v=argv[++i];
-        if(k=="--busy-poll")o.busy_poll=std::atoi(v)!=0;else if(k=="--transport")o.transport=v;else if(k=="--socket-buffer")socket_bench::buffer_bytes=std::atoi(v);else if(k=="--socket-coalesce")socket_bench::coalesce=std::atoi(v)!=0;else if(k=="--single-type")o.single_type=std::atoi(v)!=0;else if(k=="--bytes")o.bytes=std::atoi(v);else if(k=="--batch")o.batch=std::atoi(v);else if(k=="--batch-min")o.batch_min=std::atoi(v);else if(k=="--seed")o.seed=std::strtoull(v,nullptr,10);
+        if(k=="--quiet-progress")o.quiet_progress=std::atoi(v)!=0;else if(k=="--busy-poll")o.busy_poll=std::atoi(v)!=0;else if(k=="--transport")o.transport=v;else if(k=="--socket-buffer")socket_bench::buffer_bytes=std::atoi(v);else if(k=="--socket-coalesce")socket_bench::coalesce=std::atoi(v)!=0;else if(k=="--single-type")o.single_type=std::atoi(v)!=0;else if(k=="--bytes")o.bytes=std::atoi(v);else if(k=="--batch")o.batch=std::atoi(v);else if(k=="--batch-min")o.batch_min=std::atoi(v);else if(k=="--seed")o.seed=std::strtoull(v,nullptr,10);
         else if(k=="--seconds")o.seconds=std::atof(v);else if(k=="--warmup")o.warmup=std::atof(v);
         else if(k=="--gap-us")o.gap_us=std::atoi(v);else if(k=="--sessions")o.sessions=std::atoi(v);
         else if(k=="--messages")o.messages=std::strtoull(v,nullptr,10);else if(k=="--stride")o.stride=std::atoi(v);else if(k=="--reconnect")o.reconnect=std::atoi(v);else REQUIRE(false);

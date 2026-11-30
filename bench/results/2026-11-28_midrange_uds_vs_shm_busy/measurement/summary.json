@@ -1,0 +1,740 @@
+[
+  {
+    "bytes": 512,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 1390794.562,
+      "rpc_range": [
+        1376894.238,
+        1400302.43
+      ],
+      "duplex_payload_mib_s": 1358.197814453125,
+      "min_samples": 107255,
+      "mean_batch": 32.50047214353163,
+      "p50_us": 25.088,
+      "p99_us": 36.352,
+      "p999_us": 45.568
+    },
+    "shm-busy": {
+      "rpc_s": 3453945.98,
+      "rpc_range": [
+        3449132.728,
+        3523938.057
+      ],
+      "duplex_payload_mib_s": 3372.99412109375,
+      "min_samples": 268955,
+      "mean_batch": 32.50044946657646,
+      "p50_us": 5.696,
+      "p99_us": 13.056,
+      "p999_us": 22.784
+    },
+    "paired_rpc_gain_pct": 148.27571048915456,
+    "paired_rpc_gain_range_pct": [
+      147.99728315302403,
+      155.93382263830784
+    ],
+    "paired_p50_reduction_pct": 77.29591836734694,
+    "paired_p99_reduction_pct": 64.38356164383562,
+    "paired_p999_reduction_pct": 50.0
+  },
+  {
+    "bytes": 768,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 1252806.224,
+      "rpc_range": [
+        1249001.542,
+        1262876.9
+      ],
+      "duplex_payload_mib_s": 1835.1653671875,
+      "min_samples": 97173,
+      "mean_batch": 32.53434595329857,
+      "p50_us": 28.416,
+      "p99_us": 41.984,
+      "p999_us": 50.176
+    },
+    "shm-busy": {
+      "rpc_s": 2934014.877,
+      "rpc_range": [
+        2916430.129,
+        2965354.34
+      ],
+      "duplex_payload_mib_s": 4297.873354980468,
+      "min_samples": 227155,
+      "mean_batch": 32.50996960286194,
+      "p50_us": 6.976,
+      "p99_us": 14.464,
+      "p999_us": 24.064
+    },
+    "paired_rpc_gain_pct": 134.3210361932485,
+    "paired_rpc_gain_range_pct": [
+      130.93542442656135,
+      137.19168322692116
+    ],
+    "paired_p50_reduction_pct": 75.22727272727272,
+    "paired_p99_reduction_pct": 65.2439024390244,
+    "paired_p999_reduction_pct": 52.04081632653062
+  },
+  {
+    "bytes": 1024,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 1154333.919,
+      "rpc_range": [
+        1145984.567,
+        1160662.954
+      ],
+      "duplex_payload_mib_s": 2254.558435546875,
+      "min_samples": 88981,
+      "mean_batch": 32.527445897204686,
+      "p50_us": 31.232,
+      "p99_us": 45.056,
+      "p999_us": 55.296
+    },
+    "shm-busy": {
+      "rpc_s": 2645158.04,
+      "rpc_range": [
+        2631992.885,
+        2655329.755
+      ],
+      "duplex_payload_mib_s": 5166.324296875,
+      "min_samples": 205112,
+      "mean_batch": 32.52609186441428,
+      "p50_us": 7.936,
+      "p99_us": 14.848,
+      "p999_us": 25.344
+    },
+    "paired_rpc_gain_pct": 129.1501615313792,
+    "paired_rpc_gain_range_pct": [
+      126.7663386626881,
+      131.707287468209
+    ],
+    "paired_p50_reduction_pct": 74.59016393442623,
+    "paired_p99_reduction_pct": 67.41573033707866,
+    "paired_p999_reduction_pct": 54.16666666666667
+  },
+  {
+    "bytes": 1280,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 1054181.529,
+      "rpc_range": [
+        1048920.987,
+        1061180.612
+      ],
+      "duplex_payload_mib_s": 2573.6853735351565,
+      "min_samples": 81518,
+      "mean_batch": 32.49104079298513,
+      "p50_us": 34.304,
+      "p99_us": 49.152,
+      "p999_us": 57.856
+    },
+    "shm-busy": {
+      "rpc_s": 2435241.505,
+      "rpc_range": [
+        2404823.472,
+        2443999.191
+      ],
+      "duplex_payload_mib_s": 5945.4138305664055,
+      "min_samples": 187411,
+      "mean_batch": 32.4948766105903,
+      "p50_us": 8.576,
+      "p99_us": 16.64,
+      "p999_us": 27.392
+    },
+    "paired_rpc_gain_pct": 131.44769490644336,
+    "paired_rpc_gain_range_pct": [
+      126.61773545482005,
+      132.16634381251063
+    ],
+    "paired_p50_reduction_pct": 75.0,
+    "paired_p99_reduction_pct": 65.97938144329896,
+    "paired_p999_reduction_pct": 53.36134453781513
+  },
+  {
+    "bytes": 1536,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 995761.415,
+      "rpc_range": [
+        994754.395,
+        999575.128
+      ],
+      "duplex_payload_mib_s": 2917.2697705078126,
+      "min_samples": 77305,
+      "mean_batch": 32.50076048854045,
+      "p50_us": 36.352,
+      "p99_us": 52.736,
+      "p999_us": 62.464
+    },
+    "shm-busy": {
+      "rpc_s": 2128439.218,
+      "rpc_range": [
+        2094560.258,
+        2140039.144
+      ],
+      "duplex_payload_mib_s": 6235.661771484374,
+      "min_samples": 163033,
+      "mean_batch": 32.500484472354415,
+      "p50_us": 10.112,
+      "p99_us": 18.688,
+      "p999_us": 29.44
+    },
+    "paired_rpc_gain_pct": 113.96630451680485,
+    "paired_rpc_gain_range_pct": [
+      110.34760199058323,
+      114.71518378267179
+    ],
+    "paired_p50_reduction_pct": 72.1830985915493,
+    "paired_p99_reduction_pct": 63.5,
+    "paired_p999_reduction_pct": 52.5
+  },
+  {
+    "bytes": 1792,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 935111.528,
+      "rpc_range": [
+        932438.088,
+        937769.199
+      ],
+      "duplex_payload_mib_s": 3196.18198046875,
+      "min_samples": 72449,
+      "mean_batch": 32.531817928807996,
+      "p50_us": 39.424,
+      "p99_us": 55.296,
+      "p999_us": 65.024
+    },
+    "shm-busy": {
+      "rpc_s": 1917713.569,
+      "rpc_range": [
+        1892842.087,
+        1927860.215
+      ],
+      "duplex_payload_mib_s": 6554.685050292968,
+      "min_samples": 147461,
+      "mean_batch": 32.50613880549715,
+      "p50_us": 11.264,
+      "p99_us": 20.992,
+      "p999_us": 31.232
+    },
+    "paired_rpc_gain_pct": 105.07859347018976,
+    "paired_rpc_gain_range_pct": [
+      102.20122427619343,
+      106.75476900939293
+    ],
+    "paired_p50_reduction_pct": 71.42857142857143,
+    "paired_p99_reduction_pct": 62.03703703703704,
+    "paired_p999_reduction_pct": 52.75590551181102
+  },
+  {
+    "bytes": 2048,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 904316.0,
+      "rpc_range": [
+        896858.428,
+        907882.54
+      ],
+      "duplex_payload_mib_s": 3532.484375,
+      "min_samples": 69685,
+      "mean_batch": 32.503363495439636,
+      "p50_us": 40.96,
+      "p99_us": 57.856,
+      "p999_us": 69.632
+    },
+    "shm-busy": {
+      "rpc_s": 1770720.886,
+      "rpc_range": [
+        1761955.973,
+        1787515.728
+      ],
+      "duplex_payload_mib_s": 6916.8784609375,
+      "min_samples": 137376,
+      "mean_batch": 32.51296495551043,
+      "p50_us": 12.16,
+      "p99_us": 22.784,
+      "p999_us": 31.488
+    },
+    "paired_rpc_gain_pct": 96.73248554708753,
+    "paired_rpc_gain_range_pct": [
+      94.07312018578966,
+      97.08224685379218
+    ],
+    "paired_p50_reduction_pct": 70.3125,
+    "paired_p99_reduction_pct": 60.619469026548664,
+    "paired_p999_reduction_pct": 53.78787878787878
+  },
+  {
+    "bytes": 2304,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 862964.551,
+      "rpc_range": [
+        855185.192,
+        868822.516
+      ],
+      "duplex_payload_mib_s": 3792.3246870117187,
+      "min_samples": 66536,
+      "mean_batch": 32.49380996129343,
+      "p50_us": 43.008,
+      "p99_us": 59.392,
+      "p999_us": 70.656
+    },
+    "shm-busy": {
+      "rpc_s": 1706729.93,
+      "rpc_range": [
+        1677875.673,
+        1721387.353
+      ],
+      "duplex_payload_mib_s": 7500.278012695312,
+      "min_samples": 130783,
+      "mean_batch": 32.552576769025364,
+      "p50_us": 12.672,
+      "p99_us": 24.064,
+      "p999_us": 33.28
+    },
+    "paired_rpc_gain_pct": 98.01699374786948,
+    "paired_rpc_gain_range_pct": [
+      93.12064801506594,
+      99.46779818277427
+    ],
+    "paired_p50_reduction_pct": 70.53571428571428,
+    "paired_p99_reduction_pct": 59.13043478260869,
+    "paired_p999_reduction_pct": 52.20588235294117
+  },
+  {
+    "bytes": 2560,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 828431.099,
+      "rpc_range": [
+        824271.802,
+        830306.428
+      ],
+      "duplex_payload_mib_s": 4045.0737255859376,
+      "min_samples": 64174,
+      "mean_batch": 32.48246782418171,
+      "p50_us": 45.568,
+      "p99_us": 61.44,
+      "p999_us": 73.728
+    },
+    "shm-busy": {
+      "rpc_s": 1605178.994,
+      "rpc_range": [
+        1598501.875,
+        1609973.666
+      ],
+      "duplex_payload_mib_s": 7837.788056640625,
+      "min_samples": 124448,
+      "mean_batch": 32.48884995609899,
+      "p50_us": 13.568,
+      "p99_us": 25.088,
+      "p999_us": 34.304
+    },
+    "paired_rpc_gain_pct": 93.87024989018751,
+    "paired_rpc_gain_range_pct": [
+      93.76131532696117,
+      94.68683304539391
+    ],
+    "paired_p50_reduction_pct": 70.2247191011236,
+    "paired_p99_reduction_pct": 58.75,
+    "paired_p999_reduction_pct": 52.77777777777778
+  },
+  {
+    "bytes": 2816,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 793636.211,
+      "rpc_range": [
+        788821.239,
+        799418.57
+      ],
+      "duplex_payload_mib_s": 4262.6944926757815,
+      "min_samples": 61323,
+      "mean_batch": 32.53274604902834,
+      "p50_us": 46.08,
+      "p99_us": 62.464,
+      "p999_us": 74.752
+    },
+    "shm-busy": {
+      "rpc_s": 1497327.432,
+      "rpc_range": [
+        1493834.521,
+        1501061.737
+      ],
+      "duplex_payload_mib_s": 8042.28601171875,
+      "min_samples": 116315,
+      "mean_batch": 32.51335846297151,
+      "p50_us": 14.464,
+      "p99_us": 26.624,
+      "p999_us": 35.84
+    },
+    "paired_rpc_gain_pct": 88.23935781831405,
+    "paired_rpc_gain_range_pct": [
+      87.7691854218498,
+      89.81834640991457
+    ],
+    "paired_p50_reduction_pct": 68.61111111111111,
+    "paired_p99_reduction_pct": 57.377049180327866,
+    "paired_p999_reduction_pct": 52.08333333333333
+  },
+  {
+    "bytes": 3072,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 757821.149,
+      "rpc_range": [
+        755088.099,
+        759541.902
+      ],
+      "duplex_payload_mib_s": 4440.358294921874,
+      "min_samples": 58601,
+      "mean_batch": 32.51247346072187,
+      "p50_us": 46.592,
+      "p99_us": 66.56,
+      "p999_us": 77.824
+    },
+    "shm-busy": {
+      "rpc_s": 1416065.746,
+      "rpc_range": [
+        1415436.113,
+        1424952.88
+      ],
+      "duplex_payload_mib_s": 8297.26023046875,
+      "min_samples": 110282,
+      "mean_batch": 32.50434088368804,
+      "p50_us": 15.36,
+      "p99_us": 28.16,
+      "p999_us": 37.888
+    },
+    "paired_rpc_gain_pct": 87.42227865790872,
+    "paired_rpc_gain_range_pct": [
+      86.43681701710777,
+      88.03287317598996
+    ],
+    "paired_p50_reduction_pct": 67.03296703296704,
+    "paired_p99_reduction_pct": 57.692307692307686,
+    "paired_p999_reduction_pct": 51.973684210526315
+  },
+  {
+    "bytes": 3328,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 726067.957,
+      "rpc_range": [
+        720795.191,
+        726844.884
+      ],
+      "duplex_payload_mib_s": 4608.829805175782,
+      "min_samples": 55838,
+      "mean_batch": 32.46734339162844,
+      "p50_us": 46.592,
+      "p99_us": 69.632,
+      "p999_us": 81.92
+    },
+    "shm-busy": {
+      "rpc_s": 1323907.724,
+      "rpc_range": [
+        1316306.363,
+        1327682.001
+      ],
+      "duplex_payload_mib_s": 8403.711138671875,
+      "min_samples": 102555,
+      "mean_batch": 32.50534384322093,
+      "p50_us": 16.384,
+      "p99_us": 29.952,
+      "p999_us": 39.936
+    },
+    "paired_rpc_gain_pct": 82.85919220093056,
+    "paired_rpc_gain_range_pct": [
+      81.09866244858924,
+      83.67321820824966
+    ],
+    "paired_p50_reduction_pct": 64.83516483516483,
+    "paired_p99_reduction_pct": 56.98529411764706,
+    "paired_p999_reduction_pct": 51.24999999999999
+  },
+  {
+    "bytes": 3584,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 690276.937,
+      "rpc_range": [
+        686952.844,
+        693370.168
+      ],
+      "duplex_payload_mib_s": 4718.689999023438,
+      "min_samples": 53153,
+      "mean_batch": 32.54914428671607,
+      "p50_us": 46.592,
+      "p99_us": 74.752,
+      "p999_us": 88.064
+    },
+    "shm-busy": {
+      "rpc_s": 1237806.355,
+      "rpc_range": [
+        1233197.51,
+        1242912.607
+      ],
+      "duplex_payload_mib_s": 8461.566879882812,
+      "min_samples": 95962,
+      "mean_batch": 32.505065668003915,
+      "p50_us": 17.664,
+      "p99_us": 32.0,
+      "p999_us": 43.008
+    },
+    "paired_rpc_gain_pct": 79.3202537491123,
+    "paired_rpc_gain_range_pct": [
+      77.85557656123447,
+      80.78107367148478
+    ],
+    "paired_p50_reduction_pct": 62.08791208791209,
+    "paired_p99_reduction_pct": 57.1917808219178,
+    "paired_p999_reduction_pct": 51.162790697674424
+  },
+  {
+    "bytes": 3840,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 660517.926,
+      "rpc_range": [
+        658893.964,
+        662038.924
+      ],
+      "duplex_payload_mib_s": 4837.777778320313,
+      "min_samples": 51048,
+      "mean_batch": 32.53837004708404,
+      "p50_us": 47.616,
+      "p99_us": 78.848,
+      "p999_us": 92.16
+    },
+    "shm-busy": {
+      "rpc_s": 1187672.905,
+      "rpc_range": [
+        1166565.576,
+        1199542.488
+      ],
+      "duplex_payload_mib_s": 8698.776159667968,
+      "min_samples": 90642,
+      "mean_batch": 32.523111043630095,
+      "p50_us": 18.432,
+      "p99_us": 33.792,
+      "p999_us": 42.496
+    },
+    "paired_rpc_gain_pct": 79.96918339660475,
+    "paired_rpc_gain_range_pct": [
+      76.61376475647685,
+      81.18911811898238
+    ],
+    "paired_p50_reduction_pct": 61.29032258064516,
+    "paired_p99_reduction_pct": 57.14285714285714,
+    "paired_p999_reduction_pct": 53.888888888888886
+  },
+  {
+    "bytes": 4096,
+    "profile": "burst",
+    "batch_min": 1,
+    "batch_max": 64,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 624668.803,
+      "rpc_range": [
+        622658.739,
+        626260.717
+      ],
+      "duplex_payload_mib_s": 4880.2250234375,
+      "min_samples": 48199,
+      "mean_batch": 32.47600271214729,
+      "p50_us": 48.128,
+      "p99_us": 83.968,
+      "p999_us": 97.28
+    },
+    "shm-busy": {
+      "rpc_s": 1148226.887,
+      "rpc_range": [
+        1125875.663,
+        1153598.596
+      ],
+      "duplex_payload_mib_s": 8970.5225546875,
+      "min_samples": 87481,
+      "mean_batch": 32.47675885437585,
+      "p50_us": 19.2,
+      "p99_us": 34.816,
+      "p999_us": 44.032
+    },
+    "paired_rpc_gain_pct": 83.34646511127093,
+    "paired_rpc_gain_range_pct": [
+      80.68221632912751,
+      85.26979928888463
+    ],
+    "paired_p50_reduction_pct": 60.1063829787234,
+    "paired_p99_reduction_pct": 58.0246913580247,
+    "paired_p999_reduction_pct": 54.6875
+  },
+  {
+    "bytes": 512,
+    "profile": "serial",
+    "batch_min": 1,
+    "batch_max": 1,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 79818.811,
+      "rpc_range": [
+        79331.218,
+        80206.071
+      ],
+      "duplex_payload_mib_s": 77.9480576171875,
+      "min_samples": 6140,
+      "mean_batch": 1.0,
+      "p50_us": 12.288,
+      "p99_us": 17.92,
+      "p999_us": 28.416
+    },
+    "shm-busy": {
+      "rpc_s": 996767.246,
+      "rpc_range": [
+        991092.907,
+        1010174.562
+      ],
+      "duplex_payload_mib_s": 973.405513671875,
+      "min_samples": 77056,
+      "mean_batch": 1.0,
+      "p50_us": 0.904,
+      "p99_us": 1.648,
+      "p999_us": 6.208
+    },
+    "paired_rpc_gain_pct": 1156.4246435747402,
+    "paired_rpc_gain_range_pct": [
+      1141.678364514851,
+      1160.2638315985794
+    ],
+    "paired_p50_reduction_pct": 92.64322916666666,
+    "paired_p99_reduction_pct": 90.80357142857143,
+    "paired_p999_reduction_pct": 78.15315315315316
+  },
+  {
+    "bytes": 2048,
+    "profile": "serial",
+    "batch_min": 1,
+    "batch_max": 1,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 75450.051,
+      "rpc_range": [
+        74995.594,
+        75596.68
+      ],
+      "duplex_payload_mib_s": 294.72676171875,
+      "min_samples": 5850,
+      "mean_batch": 1.0,
+      "p50_us": 13.056,
+      "p99_us": 19.456,
+      "p999_us": 29.184
+    },
+    "shm-busy": {
+      "rpc_s": 563953.292,
+      "rpc_range": [
+        559565.625,
+        577734.87
+      ],
+      "duplex_payload_mib_s": 2202.942546875,
+      "min_samples": 43357,
+      "mean_batch": 1.0,
+      "p50_us": 1.632,
+      "p99_us": 2.528,
+      "p999_us": 11.52
+    },
+    "paired_rpc_gain_pct": 646.6129982214311,
+    "paired_rpc_gain_range_pct": [
+      644.3304983763837,
+      667.0111361516067
+    ],
+    "paired_p50_reduction_pct": 87.37623762376238,
+    "paired_p99_reduction_pct": 87.33552631578947,
+    "paired_p999_reduction_pct": 60.86956521739131
+  },
+  {
+    "bytes": 4096,
+    "profile": "serial",
+    "batch_min": 1,
+    "batch_max": 1,
+    "rounds": 5,
+    "socket": {
+      "rpc_s": 67339.721,
+      "rpc_range": [
+        67062.762,
+        67470.349
+      ],
+      "duplex_payload_mib_s": 526.0915703125,
+      "min_samples": 5224,
+      "mean_batch": 1.0,
+      "p50_us": 14.592,
+      "p99_us": 24.576,
+      "p999_us": 30.72
+    },
+    "shm-busy": {
+      "rpc_s": 377482.657,
+      "rpc_range": [
+        374852.038,
+        379428.836
+      ],
+      "duplex_payload_mib_s": 2949.0832578125,
+      "min_samples": 28936,
+      "mean_batch": 1.0,
+      "p50_us": 2.496,
+      "p99_us": 3.424,
+      "p999_us": 13.44
+    },
+    "paired_rpc_gain_pct": 462.8796753107186,
+    "paired_rpc_gain_range_pct": [
+      455.5804046604234,
+      463.6816327424402
+    ],
+    "paired_p50_reduction_pct": 82.89473684210526,
+    "paired_p99_reduction_pct": 85.9375,
+    "paired_p999_reduction_pct": 56.30252100840336
+  }
+]

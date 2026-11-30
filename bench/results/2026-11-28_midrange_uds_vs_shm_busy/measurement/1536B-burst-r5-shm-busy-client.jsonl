@@ -1,0 +1,5 @@
+{"role":"client_connected","session":1,"time_ns":101964857938044975}
+{"role":"result","session":1,"bytes":1536,"batch":64,"gap_us":0,"messages":10472819,"seconds":5.000008456,"msg_s":2094560.258,"samples":163033,"p50_ns":10112,"p99_ns":21248,"p999_ns":32768,"max_ns":81406,"full_checks":195450,"errors":0}
+{"role":"batch_stats","minimum":1,"maximum":64,"seed":592029593,"batches":322181,"messages":10472819,"prefix_count":256,"prefix_hash":15971864300848156438,"counts":[0,5038,5076,5065,4992,5006,5094,5045,4987,5046,5039,4993,4971,5085,5029,5065,5019,5005,5018,5102,4835,4950,4995,5112,4971,5103,5025,5098,5160,5187,5022,5086,5027,5048,5074,4886,5008,5112,4936,5021,5087,4968,5130,5073,5031,5121,4883,5009,5027,4911,5090,4946,4979,5008,5066,4979,4963,5117,5073,5078,5118,5012,4968,5100,5113]}
+{"role":"client_close","unexpected":false,"time_ns":101964863938137272}
+{"role":"client_final","completed":true,"failed":false,"sessions":1,"close_events":1,"received":12565070,"base_fds":4,"final_fds":4,"ring_maps":0}
