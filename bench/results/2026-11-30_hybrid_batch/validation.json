@@ -1,0 +1,44 @@
+{
+  "release_tests": [
+    "test_async_context",
+    "test_async_connection",
+    "test_batched_receive",
+    "test_async_protobuf"
+  ],
+  "asan_ubsan_tests": "passed; detect_leaks=1, abort_on_error=1, halt_on_error=1",
+  "exception_support": false,
+  "tests_verify_batch_read_commit": true,
+  "tests_verify_no_message_completions": true,
+  "example_runs": [
+    {
+      "busy": 0,
+      "client_exit": 0,
+      "server_exit": 0,
+      "path_removed": true,
+      "output": "completed 20000 echo RPCs\n"
+    },
+    {
+      "busy": 1,
+      "client_exit": 0,
+      "server_exit": 0,
+      "path_removed": true,
+      "output": "completed 20000 echo RPCs\n"
+    }
+  ],
+  "benchmarks": {
+    "native_api": {
+      "state": "passed",
+      "runs": 12
+    },
+    "comparison": {
+      "state": "passed",
+      "runs": 18
+    },
+    "comparison_isolated": {
+      "state": "passed",
+      "runs": 18
+    }
+  },
+  "previous_binaries_identical_to_e9eba06_measurement": true,
+  "paired_prefixes_identical": true
+}

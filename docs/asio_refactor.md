@@ -1,6 +1,6 @@
-# Asio 风格异步接口
+# 异步控制面与批量数据面
 
-本分支已实现 `shm::io_context`、`executor`、`executor_work_guard`、`steady_timer`、`endpoint`、`acceptor` 和 `connection`。新增公共入口为 `<shm_ipc/async.hpp>`；保持 C++17、Linux、header-only，不依赖 Boost，也不要求协程。
+本分支保留 `shm::io_context`、`executor`、`executor_work_guard`、`steady_timer`、`endpoint`、`acceptor` 和 `connection`，连接、接受、定时器使用异步完成语义；数据面使用持续消息订阅和批量收割。新增公共入口为 `<shm_ipc/async.hpp>`；保持 C++17、Linux、header-only，不依赖 Boost，也不要求协程。
 
 ## 分层与职责
 
@@ -16,7 +16,7 @@ flowchart TB
     State --> Channel[现有 RingChannel / RingBuf]
 ```
 
-业务使用一次操作的完成结果，而不是设置一组全局连接、消息与错误回调。codec 是值策略，传输不再依赖 `std::any`、TCP 接口、业务心跳或上下文。
+控制面使用一次操作的完成结果；数据面通过 `start_receive` 一次注册持续回调，在收割循环内连续处理消息，不为每条消息创建完成操作。codec 是值策略，传输不再依赖 `std::any`、TCP 接口、业务心跳或上下文。
 
 `reactor` 只负责就绪分发，按注册身份快照查找对象；回调删除监听、销毁对象或复用 fd，不会分发到旧对象地址。`io_context` 独立管理完成队列和操作存储。单线程 I/O 的完成队列与操作池无需锁；跨线程 `post` 使用独立队列和非阻塞 eventfd 唤醒。
 
@@ -30,18 +30,18 @@ cmake --build build-async --target async_echo_server async_echo_client
 ./build-async/async_echo_client /tmp/shm-async-echo.socket 10000
 ```
 
-[服务端](../src/async_echo_server.cpp)使用四个独立 session，并行接受及握手；收到借用视图后异步回显，发送完成后才开始下一次接收。[客户端](../src/async_echo_client.cpp)展示 POD 消息、错误处理与持续请求/回复。两者均以 `-fno-exceptions` 编译。
+[服务端](../src/async_echo_server.cpp)使用四个独立 session，并行接受及握手；收到借用视图后通过同步非阻塞 `try_send` 回显；背压时暂停未消费的帧，由定时器恢复后重试。[客户端](../src/async_echo_client.cpp)展示 POD 消息、错误处理与持续请求/回复。两者均以 `-fno-exceptions` 编译。
 
 ## 执行与完成契约
 
 - 同一 context 同时只能有一个线程调用 `run()`。发起连接、收发、定时器操作，以及取消、关闭，均在所属执行线程调用。`post`、`stop` 和 work guard 的 `reset` 可以跨线程调用。
 - context 必须比 I/O 对象、executor、work guard 和并发调用存活更久。连接可移动，操作持有其内部状态的引用；acceptor 和 timer 固定在所属 context 中，不可复制或移动。
 - 发起函数返回非 `kOk` 时，操作未被接受，不产生完成回调。参数、内存或初始化错误在此检查。
-- 返回 `kOk` 后，操作有且仅有一次完成；成功、超时、对端关闭、协议错误、取消都经完成回调交付。即使数据已经可读，回调也不在发起函数里内联执行。
+- 控制面异步操作返回 `kOk` 后，有且仅有一次完成。消息订阅则有零次或多次正常消息回调，以及一次结束通知。`start_receive` 和 `resume_receive` 不内联交付消息；正常消息由 reactor/probe 的收割循环直接调用回调。
 - `cancel()` 将尚未完成的操作以 `kCancelled` 排队完成。已经完成并排队的结果保持不变；取消与成功不能重复完成同一操作。
 - `close()` 取消未结束的操作，释放监听和 socket。已排队接收的视图由操作引用保持到完成回调返回，避免关闭或移动连接造成悬垂指针。
 - handler 必须可不抛异常地构造、移动、销毁及调用；编译期检查。标准大小的 I/O 操作复用固定大小的存储块，大操作和跨线程 post 使用 `new (std::nothrow)`。失败返回 `kNoMemory`，不通过捕获异常转换。
-- 每轮最多连续分发256个完成操作，包括回调发起的续接操作，然后给 reactor 一个处理机会，避免逐消息 poll，也避免续接操作永久饿死定时器。
+- 控制完成队列每轮最多分发256个操作。数据面默认每轮最多处理256条消息，每个连续视图批量 `CommitRead` 一次；预算用尽后立即给控制 fd 和定时器处理机会，不经过逐消息完成队列。`receive_options.max_messages_per_turn=0` 可选择无消息数预算的受控收割。
 
 `run()` 在没有未完成操作和 work guard 时返回并进入 stopped 状态。再次运行前调用并检查 `restart()`；`stop()` 请求退出，不等同于取消。work guard 保持运行线程等待未来的投递：
 
@@ -59,23 +59,41 @@ auto guard = shm::make_work_guard(context.get_executor());
 - `steady_timer::expires_after` / `expires_at` 取消旧等待并设置单调时钟截止时间；`async_wait(handler)` 发起一次等待。业务回调只收到 `ErrorCode`，不接触 timerfd。一个 timer 同时支持一个未完成等待。
 - busy/eventfd 由 `context.set_busy_polling()` 配置，须在启动操作前调用；busy 模式仍处理控制 fd 和 deadline。
 
-## 缓冲区、消息与 codec
+## 批量数据面
 
-| 接口 | 完成签名或返回值 | 数据生命周期 |
+```cpp
+const auto ec = peer.start_receive(
+    [&](shm::ErrorCode result, shm::message_view message) noexcept -> shm::ErrorCode {
+        if (result != shm::ErrorCode::kOk) {
+            // 处理唯一一次结束通知；已处理的错误返回 kOk。
+            return shm::ErrorCode::kOk;
+        }
+        return peer.try_send(message.bytes); // 回显；源数据在返回前已复制。
+    });
+if (ec != shm::ErrorCode::kOk) {
+    return ec;
+}
+```
+
+正常消息直接在循环中调用 handler，每条消息没有 operation 分配、完成排队、work计数更新或回调续接。一次 Peek 获得连续视图，在其中逐帧解析并处理，最后批量推进读游标；非镜像环尾跨段时只线性化本次视图。
+
+| 接口 | 回调或返回值 | 语义 |
 |---|---|---|
-| `async_send(const_buffer, handler)` | `handler(ErrorCode, size_t)` | 源字节保持到完成回调 |
-| `async_send_message(value, handler)` | `handler(ErrorCode, size_t)` | POD 对象保持到完成回调 |
-| `async_send_message(codec, value, handler)` | `handler(ErrorCode, size_t)` | codec 按值存储，对象由调用方持有 |
-| `async_receive(mutable_buffer, handler)` | `handler(ErrorCode, size_t)` | 输出缓冲保持到完成回调 |
-| `async_receive_message(handler)` | `handler(ErrorCode, message_view)` | 视图有效到下一次成功发起接收或关闭；不能长期缓存 |
-| `async_receive_message(value, handler)` | `handler(ErrorCode)` | 将 POD 解码到调用方对象 |
-| `try_send` / `try_send_message` | `ErrorCode` | 同步非阻塞，返回后源数据可复用 |
+| `start_receive(handler, options)` | `ErrorCode handler(ErrorCode, message_view)` | 一次注册，持续收割；视图只在当前回调期间有效 |
+| `start_receive(value, handler, options)` | `ErrorCode handler(ErrorCode, const T&)` | POD对象跨消息复用，回调内查看当前消息 |
+| `start_receive(codec, value, handler, options)` | 同上 | decoder作为值策略，只在正常消息上执行 |
+| `pause_receive()` | `ErrorCode` | 暂停后续交付；当前回调返回kOk时当前帧仍被消费 |
+| `resume_receive()` | `ErrorCode` | 恢复持续交付，不内联调用消息回调 |
+| `stop_receive()` | 无失败返回 | 结束订阅，排队一次kCancelled通知，连接可以继续使用 |
+| `try_send` / `try_send_message` | `ErrorCode` | 同步非阻塞；返回kOk后源数据可复用 |
 
-每条连接同时支持一个未完成的异步发送和一个未完成的接收，可双向并行。重复发起同方向异步操作返回 `kInvalidArgument`，不会覆盖已有操作。
+handler正常返回 `kOk` 表示消费当前消息。返回 `kWouldBlock` 表示消息尚未处理，不消费当前帧并暂停；显式resume后重新交付同一帧，因此不能先完成业务副作用再返回WouldBlock。返回其他错误会关闭连接并交付一次终止通知。
 
-异步发送完成表示消息已发布、源数据可复用，不表示对端已经处理或回复。同步 `try_send` 的 `kWouldBlock` 表示未发布消息，可在稍后重试或转入异步等待；它没有完成回调。批量请求可以使用这个路径，避免为每条立即成功的发送分配完成操作。
+持久订阅与单次异步接收互斥。消息回调不能重入接收或替换正在执行的订阅；可以发送、暂停、结束订阅或关闭连接。关闭或移动/销毁连接时，订阅状态引用保证当前回调内的视图有效，批量提交和终止通知仍安全收尾。handler捕获的应用对象必须保持到结束通知完成。
 
-输出缓冲不足时，`async_receive` 返回 `kSizeMismatch`，不静默截断；该帧在下一次接收或关闭时释放。空消息也有完整的消息边界。
+`readable_bytes()` / `writable_bytes()` 可查询当前环中的可读量与可写量。示例使用定时器处理背压恢复；一般应用也可以从自己的控制事件中调用resume。
+
+`async_send`、`async_receive` 和 `async_receive_message` 保留为单次操作的兼容接口，但数据热路径和默认示例不再使用逐消息完成。它们原有的源/目标缓冲区保持到完成回调、一个未完成发送及一个未完成接收的约定保持不变。持久回调里的借用视图不能在返回后继续用于异步发送，应使用 `try_send` 或自己的拥有型缓冲区。
 
 POD 使用 `pod_message_codec<T>`，类型通过既有 `SHM_IPC_REGISTER_POD` 注册。`protobuf_message_codec<T>` 使用 `ByteSizeLong` 和 `SerializeToArray` 直接序列化到 ring 中的预留空间；Protobuf 解析由应用处理借用视图并检查返回值。第三方消息内部的分配策略不由传输层接管，也不能通过异常捕获伪装成可恢复的分配。
 
@@ -92,11 +110,12 @@ codec 只负责编解码，不能重入连接管理、收发或替换正在使�
 ```sh
 ./build-async/test_async_context
 ./build-async/test_async_connection
+./build-async/test_batched_receive
 ./build-async/test_async_protobuf  # 安装 Protobuf 时生成
 ```
 
 覆盖：延迟且恰好一次完成、停止/恢复、跨线程投递、定时器公平性、取消与销毁、内存失败恢复、并行慢握手、满环背压、强制非镜像回绕、借用视图关闭后的有效期、旧通道互通、错误 memfd 尺寸，以及 fd/mmap 恢复。
 
-所有新测试与示例禁止异常；ASan/UBSan 验证及原有回归结果见[重构验证记录](../bench/results/2026-11-30_asio_refactor/README.md)。
+所有新测试与示例禁止异常；ASan/UBSan 验证及配对结果见[混合模式验证记录](../bench/results/2026-11-30_hybrid_batch/README.md)。原始逐消息完成原型保存在前一提交及其归档中。
 
-`bench_async_server` / `bench_async_echo` 提供1KiB随机batch基准。基准服务端使用同步非阻塞发送快路径，遇到背压才异步等待；普通 echo 示例展示完整的异步发送链。新旧 API 帧格式和操作组织不同，比较结果必须结合这些差异解释。
+`bench_async_server` / `bench_async_echo` 提供1KiB随机batch基准。基准服务端与客户端均使用持久订阅和批量提交；发送使用同步非阻塞快路径，控制事件用于背压恢复。新旧 API 帧格式和操作组织不同，比较结果必须结合这些差异解释。

@@ -19,9 +19,10 @@ def native(args, out, mode, repeat, seed):
     socket = directory/'ipc.sock'
     label = f'r{repeat}-{mode}'
     busy = int(mode.endswith('busy'))
+    build=args.previous_build if mode.startswith('previous') else args.build
     commands = {
-        'server': ['taskset','-c',str(args.server_cpu),str(args.build/'bench_async_server'),str(socket),str(busy)],
-        'client': ['taskset','-c',str(args.client_cpu),str(args.build/'bench_async_echo'),str(socket),str(busy),'128',str(args.seconds),str(seed)]}
+        'server': ['taskset','-c',str(args.server_cpu),str(build/'bench_async_server'),str(socket),str(busy)],
+        'client': ['taskset','-c',str(args.client_cpu),str(build/'bench_async_echo'),str(socket),str(busy),'128',str(args.seconds),str(seed)]}
     handles = []
     children = {}
 
@@ -61,28 +62,35 @@ def main():
     parser.add_argument('build',type=Path);parser.add_argument('output',type=Path)
     parser.add_argument('--rounds',type=int,default=3);parser.add_argument('--seconds',type=float,default=5)
     parser.add_argument('--server-cpu',type=int,default=1);parser.add_argument('--client-cpu',type=int,default=3)
+    parser.add_argument('--previous-build',type=Path)
     args=parser.parse_args();args.build=args.build.resolve();out=args.output
+    if args.previous_build:args.previous_build=args.previous_build.resolve()
     binaries=['bench_acceptance','bench_async_server','bench_async_echo']
     if (out.exists() or args.rounds<1 or args.seconds<=0 or args.server_cpu==args.client_cpu
-        or any(not (args.build/b).is_file() for b in binaries)): return 2
+        or any(not (args.build/b).is_file() for b in binaries)
+        or (args.previous_build and any(not (args.previous_build/b).is_file() for b in ['bench_async_server','bench_async_echo']))): return 2
     out.mkdir(parents=True)
     signal.signal(signal.SIGINT,common.stop_requested);signal.signal(signal.SIGTERM,common.stop_requested)
     config=dict(bytes=1024,batch_min=1,batch_max=128,rounds=args.rounds,seconds=args.seconds,warmup=1,
                 cpus=[args.server_cpu,args.client_cpu],stride=64,
                 binaries={b:hashlib.sha256((args.build/b).read_bytes()).hexdigest() for b in binaries},
                 framing='legacy: POD+4B tag; native: POD+4B tag+8B message header',
-                send_path='legacy SendCmd / native try_send_message; native falls back to async_send on backpressure')
+                send_path='legacy SendCmd / native try_send_message; native falls back to async_send on backpressure',
+                receive_path='hybrid: persistent callback, contiguous snapshot drain, batched read commit, no message completion')
+    if args.previous_build:
+        config['previous_binaries']={b:hashlib.sha256((args.previous_build/b).read_bytes()).hexdigest() for b in ['bench_async_server','bench_async_echo']}
     (out/'config.json').write_text(json.dumps(config,indent=2)+'\n')
-    modes=['legacy-shm-eventfd','async-shm-eventfd','legacy-shm-busy','async-shm-busy']
+    modes=['legacy-shm-eventfd','hybrid-shm-eventfd','legacy-shm-busy','hybrid-shm-busy']
+    if args.previous_build:modes+=['previous-shm-eventfd','previous-shm-busy']
     samples=[]
     args.binary=str(args.build/'bench_acceptance');args.smoke=False;args.quiet_progress=True;args.stride=64
     for repeat in range(1,args.rounds+1):
         seed=0x23456789+repeat*65537
-        order=modes[repeat%4:]+modes[:repeat%4]
+        order=modes[repeat%len(modes):]+modes[:repeat%len(modes)]
         group=[]
         for mode in order:
             if common.interrupted:return 1
-            if mode.startswith('async'):row=native(args,out,mode,repeat,seed)
+            if not mode.startswith('legacy'):row=native(args,out,mode,repeat,seed)
             else:
                 old=common.run_case(args,out,1024,1,128,'burst','shm-busy' if mode.endswith('busy') else 'shm-eventfd',repeat,0,seed)
                 row=None if old is None else dict(old,rpc_s=old['msg_s'],mode=mode,

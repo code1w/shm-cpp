@@ -11,6 +11,10 @@ struct connection_options
 {
     std::chrono::milliseconds handshake_timeout{5000};
 };
+struct receive_options
+{
+    uint32_t max_messages_per_turn = 256;  // 0 drains until no complete message remains.
+};
 
 // A movable, single-context connection. Outstanding operations pin its state;
 // destruction cancels waiting operations without invoking application code.
@@ -54,6 +58,103 @@ class connection
         if (state_)
             state_->close();
     }
+
+    // Register once. Normal messages are delivered directly by the data drain;
+    // only terminal notification uses the context's completion queue.
+    template <class F>
+    [[nodiscard]]
+    ErrorCode start_receive(F&& handler, receive_options options = {}) noexcept
+    {
+        using stored = std::decay_t<F>;
+        static_assert(std::is_nothrow_invocable_r_v<ErrorCode, stored&, ErrorCode, message_view>,
+                      "stream handler must return ErrorCode and be noexcept");
+        static_assert(std::is_nothrow_constructible_v<stored, F&&>, "handler storage must be noexcept");
+        if (!valid_handler(handler))
+            return ErrorCode::kInvalidArgument;
+        const auto ec = ready_for_receive();
+        if (ec != ErrorCode::kOk)
+            return ec;
+        struct subscription : detail::stream_operation
+        {
+            stored handler;
+            subscription(detail::connection_state& state, uint32_t limit, F&& f) noexcept
+                : detail::stream_operation(state, limit), handler(std::forward<F>(f))
+            {
+                deliver = [](detail::stream_operation* p, message_view message) noexcept {
+                    return static_cast<subscription*>(p)->handler(ErrorCode::kOk, message);
+                };
+                invoke = [](detail::async_operation* p) noexcept {
+                    auto* op          = static_cast<subscription*>(p);
+                    const auto result = op->handler(op->result, {});
+                    if (result != ErrorCode::kOk)
+                        op->state->close(result);
+                };
+            }
+        };
+        auto* op =
+            context_->make_operation<subscription>(*state_, options.max_messages_per_turn, std::forward<F>(handler));
+        if (!op)
+            return ErrorCode::kNoMemory;
+        state_->commit_previous();
+        state_->streaming     = op;
+        state_->stream_paused = false;
+        context_->begin_operation();
+        return ErrorCode::kOk;
+    }
+    template <class T, class F>
+    [[nodiscard]]
+    ErrorCode start_receive(T& output, F&& handler, receive_options options = {}) noexcept
+    {
+        return start_receive(pod_message_codec<T>{}, output, std::forward<F>(handler), options);
+    }
+    template <class Codec, class T, class F>
+    [[nodiscard]]
+    ErrorCode start_receive(Codec codec, T& output, F&& handler, receive_options options = {}) noexcept
+    {
+        using stored = std::decay_t<F>;
+        static_assert(std::is_nothrow_invocable_r_v<ErrorCode, stored&, ErrorCode, const T&>,
+                      "typed stream handler must return ErrorCode and be noexcept");
+        static_assert(std::is_nothrow_constructible_v<stored, F&&> && std::is_nothrow_move_constructible_v<Codec>,
+                      "handler and codec storage must be noexcept");
+        static_assert(noexcept(codec.decode(const_buffer{}, output)), "codec decode must be noexcept");
+        if (!valid_handler(handler))
+            return ErrorCode::kInvalidArgument;
+        return start_receive(
+            [codec = std::move(codec), &output, handler = std::forward<F>(handler)](
+                ErrorCode ec, message_view message) mutable noexcept -> ErrorCode {
+                if (ec == ErrorCode::kOk)
+                {
+                    const auto decoded = codec.decode(message.bytes, output);
+                    if (decoded != ErrorCode::kOk)
+                        return decoded;
+                }
+                return handler(ec, output);
+            },
+            options);
+    }
+    void stop_receive() noexcept
+    {
+        if (state_)
+            state_->stop_stream(ErrorCode::kCancelled);
+    }
+    [[nodiscard]]
+    ErrorCode pause_receive() noexcept
+    {
+        if (!state_ || !state_->streaming)
+            return ErrorCode::kNotInitialized;
+        state_->stream_paused = true;
+        return ErrorCode::kOk;
+    }
+    [[nodiscard]]
+    ErrorCode resume_receive() noexcept
+    {
+        if (!state_ || !state_->streaming)
+            return ErrorCode::kNotInitialized;
+        state_->stream_paused = false;
+        return ErrorCode::kOk;
+    }
+    uint64_t readable_bytes() const noexcept { return is_open() ? state_->channel.Readable() : 0; }
+    uint64_t writable_bytes() const noexcept { return is_open() ? state_->channel.WritableBytes() : 0; }
 
     template <class F>
     [[nodiscard]]
@@ -303,7 +404,7 @@ class connection
         if (context_->status() != ErrorCode::kOk)
             return context_->status();
         if (state_ && !state_->closed &&
-            (state_->established || state_->connecting || state_->reading || state_->writing))
+            (state_->established || state_->connecting || state_->reading || state_->writing || state_->streaming))
             return ErrorCode::kInvalidArgument;
         if (state_)
         {
@@ -317,7 +418,8 @@ class connection
     {
         if (!is_open())
             return state_ && state_->closed ? state_->terminal : ErrorCode::kNotInitialized;
-        return state_->reading ? ErrorCode::kInvalidArgument : ErrorCode::kOk;
+        return state_->reading || state_->streaming || state_->draining_stream ? ErrorCode::kInvalidArgument
+                                                                               : ErrorCode::kOk;
     }
     template <class Codec, class T, class F>
     ErrorCode start_send(Codec codec, const T& input, F&& handler) noexcept

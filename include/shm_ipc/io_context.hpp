@@ -160,16 +160,19 @@ class io_context
             auto ec = reactor_.snapshot(wake_fd_.Get());
             if (ec != ErrorCode::kOk)
                 return ec;
-            const bool retry = reactor_.probe();
+            const auto retry = reactor_.probe();
             const bool ready = has_ready();
-            if (busy_ && !dispatched && ++spins < control_interval_)
+            if (busy_ && !dispatched && retry != detail::probe_status::ready && ++spins < control_interval_)
                 continue;
             spins = 0;
             // Probes may change fd interests or unregister slots.
             ec = reactor_.snapshot(wake_fd_.Get());
             if (ec != ErrorCode::kOk)
                 return ec;
-            ec = reactor_.wait(busy_ || ready ? 0 : retry ? 1 : -1, sys_errno);
+            ec = reactor_.wait(busy_ || ready || retry == detail::probe_status::ready ? 0
+                               : retry == detail::probe_status::retry_later           ? 1
+                                                                                      : -1,
+                               sys_errno);
             if (ec != ErrorCode::kOk)
                 return ec;
             if (reactor_.wake_ready())

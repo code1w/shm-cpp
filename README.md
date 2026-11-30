@@ -22,9 +22,9 @@
 
 事件监听的所有权、注册 ID、取消与定时器生命周期见 [EventLoop RAII 注册句柄](docs/event_registration.md)。
 
-## Asio 风格异步接口
+## 异步控制面与批量数据面
 
-新增 `<shm_ipc/async.hpp>`：使用 `io_context`、`acceptor`、`connection` 和 `steady_timer`，以一次操作的完成回调处理成功、失败、超时和取消。连接和 fd 交换握手真正非阻塞；POD/Protobuf codec 与传输分离，所有新增接口使用错误码和不抛异常的存储。
+新增 `<shm_ipc/async.hpp>`：使用 `io_context`、`acceptor`、`connection` 和 `steady_timer`，连接、接受、定时器通过异步完成回调处理成功、失败、超时和取消。数据面通过 `start_receive` 持续订阅、连续处理消息并批量提交读游标，不再逐消息排队完成操作。连接握手真正非阻塞；POD/Protobuf codec 与传输分离，新增接口使用错误码和不抛异常的存储。
 
 ```sh
 cmake -S . -B build-async -DCMAKE_BUILD_TYPE=Release

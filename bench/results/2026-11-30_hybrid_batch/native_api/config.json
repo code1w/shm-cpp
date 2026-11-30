@@ -1,0 +1,20 @@
+{
+  "bytes": 1024,
+  "batch_min": 1,
+  "batch_max": 128,
+  "rounds": 3,
+  "seconds": 5,
+  "warmup": 1,
+  "cpus": [
+    1,
+    3
+  ],
+  "stride": 64,
+  "binaries": {
+    "bench_acceptance": "e4e79e58dc7615b133748dfe2305be95e0ee299738e8f1faee81f2f6b014c051",
+    "bench_async_server": "781303b883a65970dbf6a85cce85be0c76dad2e134624bff9817b1ea15899e31",
+    "bench_async_echo": "9ea376e2364a0e494d1d302d92db674fefe15427635d180df4a81e69a44a7cbc"
+  },
+  "framing": "legacy: POD+4B tag; native: POD+4B tag+8B message header",
+  "send_path": "legacy SendCmd / native try_send_message; native falls back to async_send on backpressure"
+}

@@ -84,7 +84,9 @@ struct benchmark
             fail(ec);
             return;
         }
-        next_batch();
+        receive();
+        if (!failed)
+            next_batch();
     }
     void next_batch() noexcept
     {
@@ -100,9 +102,7 @@ struct benchmark
                 ++prefix_count;
             }
         }
-        receive();
-        if (!failed)
-            send();
+        send();
     }
     void send() noexcept
     {
@@ -154,22 +154,24 @@ struct benchmark
     }
     void receive() noexcept
     {
-        const auto ec = peer.async_receive_message(incoming, [this](E result) noexcept {
+        const auto ec = peer.start_receive(incoming, [this](E result, const AsyncEchoMessage& message) noexcept -> E {
             const auto arrival = now();
+            if (failed || (completed && result == E::kCancelled))
+                return E::kOk;
             if (result != E::kOk)
             {
                 fail(result);
-                return;
+                return E::kOk;
             }
-            if (incoming.sequence != received)
+            if (message.sequence != received)
             {
                 fail(E::kProtocol);
-                return;
+                return E::kProtocol;
             }
-            if (sample(received) && std::memcmp(incoming.payload, outgoing.payload, sizeof(incoming.payload)))
+            if (sample(received) && std::memcmp(message.payload, outgoing.payload, sizeof(message.payload)))
             {
                 fail(E::kProtocol);
-                return;
+                return E::kProtocol;
             }
             if (measuring)
             {
@@ -178,10 +180,9 @@ struct benchmark
                     latency.add(arrival - timestamps[received % timestamps.size()]);
             }
             ++received;
-            if (received < target)
-                receive();
-            else
+            if (received == target)
                 finish_batch();
+            return E::kOk;
         });
         if (ec != E::kOk)
             fail(ec);

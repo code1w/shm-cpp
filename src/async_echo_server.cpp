@@ -21,8 +21,11 @@ void stop(int)
 struct session
 {
     shm::connection peer;
+    shm::steady_timer retry;
+    uint64_t generation     = 0;
+    bool retry_pending      = false;
     shm::acceptor* listener = nullptr;
-    explicit session(shm::io_context& context) noexcept : peer(context) {}
+    explicit session(shm::io_context& context) noexcept : peer(context), retry(context) {}
     void accept() noexcept
     {
         if (stopping)
@@ -43,44 +46,59 @@ struct session
     }
     void receive() noexcept
     {
-        const auto ec = peer.async_receive_message([this](shm::ErrorCode result, shm::message_view message) noexcept {
-            if (stopping)
-                return;
-            if (result != shm::ErrorCode::kOk)
-            {
-                peer.close();
-                accept();
-                return;
-            }
-#ifdef SHM_ASYNC_ECHO_FAST_PATH
-            const auto immediate = peer.try_send(message.bytes);
-            if (immediate == shm::ErrorCode::kOk)
-            {
-                receive();
-                return;
-            }
-            if (immediate != shm::ErrorCode::kWouldBlock)
-            {
-                failure(immediate);
-                return;
-            }
-#endif
-            // Keep the borrowed ring view until send completes. Starting the
-            // next receive then commits the preceding frame's ring space.
-            const auto send = peer.async_send(message.bytes, [this](shm::ErrorCode result, std::size_t) noexcept {
+        ++generation;
+        const auto ec =
+            peer.start_receive([this](shm::ErrorCode result, shm::message_view message) noexcept -> shm::ErrorCode {
                 if (stopping)
-                    return;
-                if (result == shm::ErrorCode::kOk)
-                    receive();
-                else
+                    return shm::ErrorCode::kOk;
+                if (result != shm::ErrorCode::kOk)
                 {
+                    ++generation;
+                    retry.cancel();
+                    retry_pending = false;
                     peer.close();
                     accept();
+                    return shm::ErrorCode::kOk;
                 }
+                const auto sent = peer.try_send(message.bytes);
+                if (sent == shm::ErrorCode::kWouldBlock)
+                {
+                    // The frame is not consumed. Retry it after write-side space
+                    // becomes available, without keeping a borrowed pointer.
+                    if (!retry_pending)
+                    {
+                        retry_pending = true;
+                        retry.expires_after(std::chrono::milliseconds(1));
+                        const auto current = generation;
+                        const auto waiting = retry.async_wait([this, current](shm::ErrorCode result) noexcept {
+                            if (stopping || current != generation)
+                                return;
+                            retry_pending = false;
+                            if (result != shm::ErrorCode::kOk)
+                            {
+                                if (result != shm::ErrorCode::kCancelled)
+                                    failure(result);
+                                return;
+                            }
+                            if (!peer.is_open())
+                                return;
+                            const auto resumed = peer.resume_receive();
+                            if (resumed != shm::ErrorCode::kOk)
+                                failure(resumed);
+                        });
+                        if (waiting != shm::ErrorCode::kOk)
+                        {
+                            retry_pending = false;
+                            failure(waiting);
+                            return waiting;
+                        }
+                    }
+                    return shm::ErrorCode::kWouldBlock;
+                }
+                if (sent != shm::ErrorCode::kOk)
+                    failure(sent);
+                return sent;
             });
-            if (send != shm::ErrorCode::kOk)
-                failure(send);
-        });
         if (ec != shm::ErrorCode::kOk)
             failure(ec);
     }
@@ -126,7 +144,10 @@ int main(int argc, char** argv)
     stopping          = 1;
     const auto closed = listener.close();
     for (auto& session : sessions)
+    {
         session.peer.close();
+        session.retry.cancel();
+    }
     const auto restart = context.restart();
     const auto drained = restart == shm::ErrorCode::kOk ? context.run() : restart;
     signal_context     = nullptr;

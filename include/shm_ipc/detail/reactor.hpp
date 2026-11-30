@@ -9,18 +9,24 @@
 #include "../error.hpp"
 
 namespace shm::detail {
+enum class probe_status
+{
+    idle,
+    retry_later,
+    ready
+};
 
 // Intrusive subscriptions: the I/O object owns the slot, the reactor owns only
 // its identity. Dispatch snapshots identities rather than object addresses.
 struct reactor_watch
 {
-    reactor_watch* next                  = nullptr;
-    uint64_t id                          = 0;
-    int fd                               = -1;
-    short events                         = 0;
-    void* object                         = nullptr;
-    void (*ready)(void*, short) noexcept = nullptr;
-    bool (*probe)(void*) noexcept        = nullptr;
+    reactor_watch* next                   = nullptr;
+    uint64_t id                           = 0;
+    int fd                                = -1;
+    short events                          = 0;
+    void* object                          = nullptr;
+    void (*ready)(void*, short) noexcept  = nullptr;
+    probe_status (*probe)(void*) noexcept = nullptr;
 };
 
 class reactor
@@ -94,14 +100,18 @@ class reactor
     }
 
     // A probe may unregister or destroy any slot. Never dereference it again.
-    bool probe() noexcept
+    probe_status probe() noexcept
     {
-        bool retry = false;
+        auto retry = probe_status::idle;
         for (std::size_t i = 0; i + 1 < count_; ++i)
         {
             auto* w = find(identities_[i]);
             if (w && w->probe)
-                retry = w->probe(w->object) || retry;
+            {
+                const auto result = w->probe(w->object);
+                if (result > retry)
+                    retry = result;
+            }
         }
         return retry;
     }

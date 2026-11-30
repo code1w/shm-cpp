@@ -35,6 +35,14 @@ struct write_operation : async_operation
     explicit write_operation(connection_state& s, std::size_t length) noexcept;
     ~write_operation();
 };
+struct stream_operation : async_operation
+{
+    connection_state* state;
+    uint32_t max_messages;
+    ErrorCode (*deliver)(stream_operation*, message_view) noexcept = nullptr;
+    explicit stream_operation(connection_state& s, uint32_t limit) noexcept;
+    ~stream_operation();
+};
 
 // Completion handlers are queued, never invoked by the state machine.
 // Codecs only encode/decode and must not reenter connection management.
@@ -83,6 +91,7 @@ struct connection_state
             finish_read(ErrorCode::kCancelled);
         if (writing && !writing->queued)
             finish_write(ErrorCode::kCancelled);
+        stop_stream(ErrorCode::kCancelled);
     }
     void close(ErrorCode ec = ErrorCode::kCancelled) noexcept
     {
@@ -101,6 +110,7 @@ struct connection_state
             finish_read(ec);
         if (writing && !writing->queued)
             finish_write(ec);
+        stop_stream(ec);
         if (!operations)
             channel = DefaultRingChannel{};
     }
@@ -189,7 +199,7 @@ struct connection_state
             auto* s = static_cast<connection_state*>(p);
             if (events & POLLIN)
                 DefaultRingChannel::DrainNotify(s->channel.NotifyReadFd());
-            s->progress();
+            s->progress(true);
         };
         auto ec = context.watch(notify_watch);
         if (ec != ErrorCode::kOk)
@@ -200,7 +210,7 @@ struct connection_state
         if (context.busy_polling())
             channel.SetReaderPolling();
         socket_watch.events = POLLIN;
-        socket_watch.probe  = [](void* p) noexcept { return static_cast<connection_state*>(p)->progress(); };
+        socket_watch.probe  = [](void* p) noexcept { return static_cast<connection_state*>(p)->progress(true); };
         established         = true;
         finish_connect(ErrorCode::kOk);
     }
@@ -228,7 +238,7 @@ struct connection_state
             progress_handshake();
             return;
         }
-        progress();
+        progress(true);
         if (closed)
             return;
         if (events & (POLLIN | POLLHUP | POLLERR | POLLNVAL))
@@ -244,10 +254,15 @@ struct connection_state
         }
     }
 
-    bool progress() noexcept
+    probe_status progress(bool deliver_stream = false) noexcept
     {
         if (!established || closed)
-            return false;
+            return probe_status::idle;
+        auto stream_result = probe_status::idle;
+        if (deliver_stream && streaming && !stream_paused && !draining_stream)
+            stream_result = drain_stream();
+        if (closed)
+            return probe_status::idle;
         if (reading && !reading->queued)
         {
             for (;;)
@@ -271,7 +286,7 @@ struct connection_state
             }
         }
         if (closed)
-            return false;
+            return probe_status::idle;
         if (writing && !writing->queued)
         {
             const auto ec = send_frame();
@@ -280,7 +295,116 @@ struct connection_state
             else if (ec != ErrorCode::kWouldBlock)
                 close(ec);
         }
-        return writing && !writing->queued;
+        if (stream_result == probe_status::ready)
+            return stream_result;
+        return writing && !writing->queued ? probe_status::retry_later : probe_status::idle;
+    }
+
+    // One subscription, direct message delivery, one read_pos publication for
+    // each contiguous snapshot. No per-message completion or operation storage.
+    probe_status drain_stream() noexcept
+    {
+        struct guard
+        {
+            bool& flag;
+            explicit guard(bool& f) noexcept : flag(f) { flag = true; }
+            ~guard() { flag = false; }
+        } active(draining_stream);
+        auto* subscription = streaming;
+        uint32_t delivered = 0;
+        while (established && !closed && streaming == subscription && !stream_paused)
+        {
+            const auto seen     = channel.WritePos();
+            const void* first   = nullptr;
+            const void* second  = nullptr;
+            uint32_t first_size = 0, second_size = 0;
+            const auto rc = channel.Peek(&first, &first_size, &second, &second_size);
+            if (rc == -2)
+            {
+                close(ErrorCode::kProtocol);
+                return probe_status::idle;
+            }
+            if (rc)
+            {
+                if (context.busy_polling() || channel.PrepareWait(seen))
+                    return probe_status::idle;
+                continue;
+            }
+            const uint32_t available = first_size + second_size;
+            const auto* bytes        = static_cast<const char*>(first);
+            if (second_size)
+            {
+                const auto ec = reserve_fallback(available);
+                if (ec != ErrorCode::kOk)
+                {
+                    close(ec);
+                    return probe_status::idle;
+                }
+                std::memcpy(fallback, first, first_size);
+                std::memcpy(fallback + first_size, second, second_size);
+                bytes = fallback;
+            }
+            uint32_t offset = 0;
+            while (available - offset >= sizeof(MsgHeader))
+            {
+                MsgHeader header;
+                std::memcpy(&header, bytes + offset, sizeof(header));
+                if (header.len > 8 * 1024 * 1024 - sizeof(header))
+                {
+                    if (offset)
+                        channel.CommitRead(offset);
+                    close(ErrorCode::kProtocol);
+                    return probe_status::idle;
+                }
+                if (header.len > available - offset - sizeof(header))
+                    break;
+                const message_view view{{header.len ? bytes + offset + sizeof(header) : nullptr, header.len},
+                                        header.seq};
+                const auto ec = subscription->deliver(subscription, view);
+                if (ec == ErrorCode::kWouldBlock)
+                {
+                    if (streaming == subscription && !closed)
+                        stream_paused = true;
+                    break;  // This frame remains available for explicit resume.
+                }
+                offset += sizeof(header) + header.len;
+                ++delivered;
+                if (ec != ErrorCode::kOk)
+                {
+                    channel.CommitRead(offset);
+                    close(ec);
+                    return probe_status::idle;
+                }
+                if (closed || streaming != subscription || stream_paused ||
+                    (subscription->max_messages && delivered >= subscription->max_messages))
+                    break;
+            }
+            if (offset)
+                channel.CommitRead(offset);
+            if (closed || streaming != subscription || stream_paused || context.stopped())
+                return probe_status::idle;
+            if (subscription->max_messages && delivered >= subscription->max_messages)
+                return probe_status::ready;
+            if (context.busy_polling())
+            {
+                // A new complete snapshot may be consumed in the same turn.
+                // An unchanged partial frame must not cause an infinite loop.
+                if (channel.WritePos() == seen)
+                    return probe_status::idle;
+            }
+            else if (channel.PrepareWait(seen))
+                return probe_status::idle;
+        }
+        return probe_status::idle;
+    }
+
+    void stop_stream(ErrorCode ec) noexcept
+    {
+        if (!streaming)
+            return;
+        auto* op      = std::exchange(streaming, nullptr);
+        stream_paused = false;
+        context.complete(op, ec);
     }
 
     ErrorCode receive_frame() noexcept
@@ -413,7 +537,9 @@ struct connection_state
     connect_operation* connecting = nullptr;
     read_operation* reading       = nullptr;
     write_operation* writing      = nullptr;
-    ChannelRole side              = ChannelRole::kClient;
+    stream_operation* streaming   = nullptr;
+    bool stream_paused = false, draining_stream = false;
+    ChannelRole side = ChannelRole::kClient;
     std::chrono::milliseconds accept_budget{5000};
     unsigned stage = 0;
     fd_exchange exchange;
@@ -477,6 +603,11 @@ inline write_operation::write_operation(connection_state& s, std::size_t length)
     s.retain();
 }
 inline write_operation::~write_operation() { state->release(); }
+inline stream_operation::stream_operation(connection_state& s, uint32_t limit) noexcept : state(&s), max_messages(limit)
+{
+    s.retain();
+}
+inline stream_operation::~stream_operation() { state->release(); }
 
 }  // namespace shm::detail
 #endif
