@@ -1,0 +1,1 @@
+["taskset", "-c", "9", "/tmp/shm-current-branch-build/bench_async_server", "/tmp/shm-async-ab-uehh41x2/ipc.sock", "1"]

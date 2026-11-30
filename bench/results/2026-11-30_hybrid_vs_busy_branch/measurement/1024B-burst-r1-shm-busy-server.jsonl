@@ -1,0 +1,3 @@
+{"role":"ready"}
+{"role":"server_close","time_ns":102113558978843393}
+{"role":"server_final","opened":1,"closed":1,"base_fds":4,"final_fds":4,"ring_maps":0}

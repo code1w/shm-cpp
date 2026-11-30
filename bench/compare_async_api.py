@@ -63,11 +63,13 @@ def main():
     parser.add_argument('--rounds',type=int,default=3);parser.add_argument('--seconds',type=float,default=5)
     parser.add_argument('--server-cpu',type=int,default=1);parser.add_argument('--client-cpu',type=int,default=3)
     parser.add_argument('--previous-build',type=Path)
+    parser.add_argument('--legacy-binary',type=Path,help='Use an independently built legacy/busy branch binary')
     args=parser.parse_args();args.build=args.build.resolve();out=args.output
     if args.previous_build:args.previous_build=args.previous_build.resolve()
-    binaries=['bench_acceptance','bench_async_server','bench_async_echo']
+    legacy=args.legacy_binary.resolve() if args.legacy_binary else args.build/'bench_acceptance'
+    binaries=['bench_async_server','bench_async_echo']
     if (out.exists() or args.rounds<1 or args.seconds<=0 or args.server_cpu==args.client_cpu
-        or any(not (args.build/b).is_file() for b in binaries)
+        or not legacy.is_file() or any(not (args.build/b).is_file() for b in binaries)
         or (args.previous_build and any(not (args.previous_build/b).is_file() for b in ['bench_async_server','bench_async_echo']))): return 2
     out.mkdir(parents=True)
     signal.signal(signal.SIGINT,common.stop_requested);signal.signal(signal.SIGTERM,common.stop_requested)
@@ -77,13 +79,15 @@ def main():
                 framing='legacy: POD+4B tag; native: POD+4B tag+8B message header',
                 send_path='legacy SendCmd / native try_send_message; native falls back to async_send on backpressure',
                 receive_path='hybrid: persistent callback, contiguous snapshot drain, batched read commit, no message completion')
+    config['binaries']['bench_acceptance']=hashlib.sha256(legacy.read_bytes()).hexdigest()
+    config['legacy_binary']=str(legacy)
     if args.previous_build:
         config['previous_binaries']={b:hashlib.sha256((args.previous_build/b).read_bytes()).hexdigest() for b in ['bench_async_server','bench_async_echo']}
     (out/'config.json').write_text(json.dumps(config,indent=2)+'\n')
     modes=['legacy-shm-eventfd','hybrid-shm-eventfd','legacy-shm-busy','hybrid-shm-busy']
     if args.previous_build:modes+=['previous-shm-eventfd','previous-shm-busy']
     samples=[]
-    args.binary=str(args.build/'bench_acceptance');args.smoke=False;args.quiet_progress=True;args.stride=64
+    args.binary=str(legacy);args.smoke=False;args.quiet_progress=True;args.stride=64
     for repeat in range(1,args.rounds+1):
         seed=0x23456789+repeat*65537
         order=modes[repeat%len(modes):]+modes[:repeat%len(modes)]
