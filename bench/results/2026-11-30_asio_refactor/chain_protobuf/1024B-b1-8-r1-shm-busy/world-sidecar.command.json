@@ -1,0 +1,1 @@
+["taskset", "-c", "5", "/tmp/shm-asio-build/bench_chain_protobuf", "world-sidecar", "--mode", "shm-busy", "--local", "/tmp/chain-eu8nm_h4/world.sock", "--tcp-address", "127.0.0.1", "--tcp-port", "0"]

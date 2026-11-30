@@ -1,0 +1,90 @@
+[
+  {
+    "test": "test_codec",
+    "exit_code": 0
+  },
+  {
+    "test": "test_ringbuf_wrap",
+    "exit_code": 0
+  },
+  {
+    "test": "test_ringbuf_boundary",
+    "exit_code": 0
+  },
+  {
+    "test": "test_ringbuf_model",
+    "exit_code": 0
+  },
+  {
+    "test": "test_ringbuf_process",
+    "exit_code": 0
+  },
+  {
+    "test": "test_eventloop",
+    "exit_code": 0
+  },
+  {
+    "test": "test_audit_core_fixes",
+    "exit_code": 0
+  },
+  {
+    "test": "test_audit_round2_fixes",
+    "exit_code": 0
+  },
+  {
+    "test": "test_audit_round3_fixes",
+    "exit_code": 0
+  },
+  {
+    "test": "test_audit_eof_reentry",
+    "exit_code": 0
+  },
+  {
+    "test": "test_audit_hardening",
+    "exit_code": 0
+  },
+  {
+    "test": "test_audit_second",
+    "exit_code": 0
+  },
+  {
+    "test": "test_audit_regression",
+    "exit_code": 0
+  },
+  {
+    "test": "test_shm_app",
+    "exit_code": 0
+  },
+  {
+    "test": "test_random_batch",
+    "exit_code": 0
+  },
+  {
+    "test": "test_chain_wire",
+    "exit_code": 0
+  },
+  {
+    "test": "test_chain_stream",
+    "exit_code": 0
+  },
+  {
+    "test": "test_chain_protobuf",
+    "exit_code": 0
+  },
+  {
+    "test": "test_proto_codec",
+    "exit_code": 0
+  },
+  {
+    "test": "test_proto_wrap",
+    "exit_code": 0
+  },
+  {
+    "test": "test_registration",
+    "exit_code": 0
+  },
+  {
+    "test": "test_registration_app",
+    "exit_code": 0
+  }
+]

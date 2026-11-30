@@ -1,14 +1,9 @@
 /**
  * @file error.hpp
- * @brief 公共错误码定义（公共 API 不抛异常）
+ * @brief 公共错误码；新版异步操作通过返回值和完成回调交付错误。
  *
- * 库内所有显式异常均已移除，统一返回 ErrorCode。系统调用失败时可通过
- * 可选的 int* sys_errno 出参取得原始 errno，便于日志定位。
- *
- * 例外：标准库的内存分配失败（std::bad_alloc）与线程创建失败
- * （std::system_error）仍可能在内部抛出，但会在公共入口被捕获并转换为
- * kNoMemory / kSystem；用户回调抛出的异常保持原有语义（codec 回滚后
- * 继续传播，EventLoop 回收墓碑后继续传播）。
+ * 系统调用可通过可选的 sys_errno 出参保留 errno。新版存储使用
+ * 不抛异常的分配，失败返回 kNoMemory；不依赖异常捕获转换错误码。
  */
 
 #ifndef SHM_IPC_ERROR_HPP_
@@ -33,7 +28,9 @@ enum class ErrorCode : int32_t
     kSizeMismatch,     ///< 对端环尺寸与本地 Capacity 不一致
     kNotInitialized,   ///< 在默认构造/moved-from 对象上操作
     kMultipleFds,      ///< 一条 SCM_RIGHTS 消息携带多个 fd
-    kNoMemory,         ///< 已捕获的 std::bad_alloc
+    kNoMemory,         ///< 内存分配失败
+    kCancelled,        ///< 异步操作被显式取消
+    kWouldBlock,       ///< 非阻塞操作当前无法继续；未接受异步操作
 };
 
 /** @brief 错误码名称（静态字符串，无分配） */
@@ -61,6 +58,10 @@ inline const char* ErrorCodeName(ErrorCode ec) noexcept
             return "multiple fds";
         case ErrorCode::kNoMemory:
             return "out of memory";
+        case ErrorCode::kCancelled:
+            return "operation cancelled";
+        case ErrorCode::kWouldBlock:
+            return "would block";
     }
     return "unknown error";
 }

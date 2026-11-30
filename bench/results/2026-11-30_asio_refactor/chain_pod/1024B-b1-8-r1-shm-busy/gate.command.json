@@ -1,0 +1,1 @@
+["taskset", "-c", "1", "/tmp/shm-asio-build/bench_chain", "gate", "--mode", "shm-busy", "--local", "/tmp/chain-hy_lnnrj/gate.sock", "--bytes", "1024", "--batch-min", "1", "--batch-max", "8", "--seed", "124076833", "--stride", "1", "--seconds", "5", "--warmup", "0", "--messages", "257"]

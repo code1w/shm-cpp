@@ -22,6 +22,20 @@
 
 事件监听的所有权、注册 ID、取消与定时器生命周期见 [EventLoop RAII 注册句柄](docs/event_registration.md)。
 
+## Asio 风格异步接口
+
+新增 `<shm_ipc/async.hpp>`：使用 `io_context`、`acceptor`、`connection` 和 `steady_timer`，以一次操作的完成回调处理成功、失败、超时和取消。连接和 fd 交换握手真正非阻塞；POD/Protobuf codec 与传输分离，所有新增接口使用错误码和不抛异常的存储。
+
+```sh
+cmake -S . -B build-async -DCMAKE_BUILD_TYPE=Release
+cmake --build build-async --target async_echo_server async_echo_client
+./build-async/async_echo_server /tmp/shm-async-echo.socket
+# 另一个终端：
+./build-async/async_echo_client /tmp/shm-async-echo.socket 10000
+```
+
+[接口与生命周期约定](docs/asio_refactor.md)包含缓冲区所有权、完成时机、跨线程投递、同步非阻塞快路径及兼容边界。旧 `EventLoop` 和 `comm` 接口继续可用。
+
 ## 系统要求
 
 - Linux (kernel >= 3.17，需要 `memfd_create` 和 `timerfd`)

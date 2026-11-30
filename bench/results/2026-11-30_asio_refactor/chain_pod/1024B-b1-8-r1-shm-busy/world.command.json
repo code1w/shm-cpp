@@ -1,0 +1,1 @@
+["taskset", "-c", "7", "/tmp/shm-asio-build/bench_chain", "world", "--mode", "shm-busy", "--local", "/tmp/chain-hy_lnnrj/world.sock"]

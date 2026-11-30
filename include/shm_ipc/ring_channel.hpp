@@ -41,6 +41,8 @@ class RingChannel;
 
 namespace detail {
 
+template <std::size_t Capacity> struct channel_access;
+
 /**
  * @brief RAII 通道级批量写入器
  *
@@ -169,6 +171,7 @@ class ChannelBatchWriter
 template <std::size_t Capacity = 8 * 1024 * 1024>
 class RingChannel
 {
+    friend struct detail::channel_access<Capacity>;
  public:
     using Ring = RingBuf<Capacity>;
 
@@ -570,6 +573,17 @@ class RingChannel
             return ec;
         }
 
+        ec = MapPeerRing(sys_errno);
+        if (ec != ErrorCode::kOk) return ec;
+        ec = RecvFdExpect(socket_fd, FdTag::kEventfd, &notify_write_fd_, sys_errno, deadline);
+        if (ec != ErrorCode::kOk) return ec;
+        return ValidateNotifyEventfd(notify_write_fd_.Get(), sys_errno);
+    }
+
+    // Shared validation for synchronous and incremental asynchronous handshakes.
+    ErrorCode MapPeerRing(int* sys_errno) noexcept
+    {
+
         const int seals = ::fcntl(read_memfd_.Get(), F_GET_SEALS);
         const int required = F_SEAL_SHRINK | F_SEAL_GROW;
         if (seals < 0 || (seals & required) != required)
@@ -596,7 +610,7 @@ class RingChannel
             return ErrorCode::kSizeMismatch;
         }
 
-        ec = read_region_.MapMirrored(read_memfd_.Get(), Ring::kShmSize, kRingDataOffset, Ring::kCapacity,
+        auto ec = read_region_.MapMirrored(read_memfd_.Get(), Ring::kShmSize, kRingDataOffset, Ring::kCapacity,
                                       PROT_READ | PROT_WRITE, MAP_SHARED, sys_errno);
         if (ec != ErrorCode::kOk)
         {
@@ -606,9 +620,7 @@ class RingChannel
                 return ec;
             }
         }
-        ec = RecvFdExpect(socket_fd, FdTag::kEventfd, &notify_write_fd_, sys_errno, deadline);
-        if (ec != ErrorCode::kOk) return ec;
-        return ValidateNotifyEventfd(notify_write_fd_.Get(), sys_errno);
+        return ErrorCode::kOk;
     }
 
     UniqueFd write_memfd_;     ///< 写环对应的 memfd
