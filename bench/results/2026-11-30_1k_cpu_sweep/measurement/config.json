@@ -1,0 +1,20 @@
+{
+  "binary": "/tmp/shm-cpp-review-build/bench_acceptance",
+  "output": "bench/results/2026-11-30_1k_cpu_sweep/measurement",
+  "rounds": 3,
+  "seconds": 5.0,
+  "batches": [
+    1,
+    16,
+    64,
+    128,
+    256
+  ],
+  "server_cpu": 1,
+  "client_cpu": 3,
+  "binary_sha256": "08e06ea48e251b76cdb93a773f5f1c792a661e7bea74fbdfa1f9147f99d0f899",
+  "warmup": 1,
+  "bytes": 1024,
+  "stride": 64,
+  "cpu_method": "main TID utime+stime / elapsed / CLK_TCK"
+}

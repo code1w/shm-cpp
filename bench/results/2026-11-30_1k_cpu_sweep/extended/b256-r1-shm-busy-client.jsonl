@@ -1,0 +1,4 @@
+{"role":"client_connected","session":1,"time_ns":102096758858334293}
+{"role":"result","session":1,"bytes":1024,"batch":256,"gap_us":0,"messages":14663680,"seconds":5.000069780,"msg_s":2932695.071,"samples":228470,"p50_ns":44544,"p99_ns":63488,"p999_ns":72704,"max_ns":118891,"full_checks":272781,"errors":0}
+{"role":"client_close","unexpected":false,"time_ns":102096764858556066}
+{"role":"client_final","completed":true,"failed":false,"sessions":1,"close_events":1,"received":17520384,"base_fds":4,"final_fds":4,"ring_maps":0}

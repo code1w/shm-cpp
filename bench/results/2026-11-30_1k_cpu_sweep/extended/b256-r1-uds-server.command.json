@@ -1,0 +1,1 @@
+["taskset", "-c", "1", "/tmp/shm-cpp-1k-cpu-build/bench_acceptance", "server", "/tmp/shm-1k-cpu-cw9e6wv4/ipc.sock", "--bytes", "1024", "--batch", "256", "--single-type", "1", "--quiet-progress", "1", "--stride", "64", "--transport", "socket", "--busy-poll", "0", "--warmup", "1", "--seconds", "5.0"]

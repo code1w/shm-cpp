@@ -134,9 +134,9 @@ static int Run(const Options& o) {
     REQUIRE(o.role=="client");
     bool completed=false,failed=false,closing=false,measuring=false,need_reconnect=false;
     int session=0,close_events=0;uint64_t sent=0,received=0,measured=0,start=0,end=0,phase_end=0,last_tick=0,full_checks=0;
-    Histogram hist;std::array<uint64_t,256> stamps{};
+    Histogram hist;std::array<uint64_t,4096> stamps{};
     acceptance_bench::RandomBatch schedule(o.batch_min ? o.batch_min : o.batch,o.batch,o.seed);
-    std::array<uint64_t,257> batch_counts{};
+    std::array<uint64_t,4097> batch_counts{};
     uint64_t measured_batches=0, batch_messages=0, prefix_count=0, prefix_hash=UINT64_C(14695981039346656037);
     auto reset_schedule=[&](bool formal) {
         schedule.Reset(formal ? o.seed : (o.seed ^ UINT64_C(0xd1b54a32d192ed03)));
@@ -211,7 +211,7 @@ int main(int argc,char** argv) {
     }
     REQUIRE(o.batch_min>=0&&o.batch_min<=o.batch);
     REQUIRE(!o.busy_poll || o.transport=="shm");
-    REQUIRE(o.batch>0&&o.batch<=256&&o.sessions>0&&o.stride>0&&o.gap_us>=0&&o.seconds>0&&o.warmup>=0);
+    REQUIRE(o.batch>0&&o.batch<=4096&&o.sessions>0&&o.stride>0&&o.gap_us>=0&&o.seconds>0&&o.warmup>=0);
     REQUIRE(o.bytes!=1048576||o.batch<=4);
     const PayloadOps payload=SelectPayload(o.bytes);
     REQUIRE(uint64_t(o.bytes+4)*uint64_t(o.batch)<=5*1024*1024);
