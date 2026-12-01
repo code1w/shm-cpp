@@ -64,3 +64,5 @@ python3 bench/compare_controlled_api.py /tmp/shm-random-diag --busy-only --full-
 ```
 
 正式测试与两组诊断分别保存 `config.json`、`source_snapshot/`、`source_sha256.json`、`raw/`、`samples.json`、`summary.json` 和 `status.json`。诊断目录额外保存 `counters.json`，源码副本中的 `diagnostic.hpp` 展示计数方式。`plot_results.py` 可重绘 SVG 和 PNG。
+
+> 2026-12-01 清理：`raw/`、`source_snapshot/` 等逐进程原始文件已从仓库移除，汇总数据保留；见 [results/README.md](../README.md)。

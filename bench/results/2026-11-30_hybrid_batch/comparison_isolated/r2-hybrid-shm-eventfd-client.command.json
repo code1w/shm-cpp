@@ -1,1 +1,0 @@
-["taskset", "-c", "13", "/tmp/shm-asio-build/bench_async_echo", "/tmp/shm-async-ab-61d7bfel/ipc.sock", "0", "128", "5", "591882123"]

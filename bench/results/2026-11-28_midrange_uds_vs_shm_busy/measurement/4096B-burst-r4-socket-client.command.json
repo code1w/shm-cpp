@@ -1,1 +1,0 @@
-["taskset", "-c", "3", "/tmp/shm-midrange-release/bench_acceptance", "client", "/tmp/shm-random-ab-s0kjy7ex/ipc.sock", "--transport", "socket", "--busy-poll", "0", "--bytes", "4096", "--batch", "64", "--batch-min", "1", "--seed", "592005046", "--single-type", "1", "--quiet-progress", "1", "--stride", "64", "--warmup", "1", "--seconds", "5.0"]

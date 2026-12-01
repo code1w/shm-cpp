@@ -1,4 +1,6 @@
-build
+build*/
 .cache
 .trae
 core.*
+__pycache__/
+*.pyc

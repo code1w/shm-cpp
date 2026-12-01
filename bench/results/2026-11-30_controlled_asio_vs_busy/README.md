@@ -50,5 +50,7 @@ python3 bench/compare_controlled_api.py /tmp/shm-controlled-ab --rounds 5 --seco
 
 - `config.json`：提交、完整编译命令、编译参数、二进制 SHA256。
 - `source_snapshot/`、`source_sha256.json`：本次实际源码及哈希；legacy 公共错误码头已包含上述适配。
+
+> 2026-12-01 清理：`raw/`、`source_snapshot/` 等逐进程原始文件已从仓库移除，汇总数据保留；见 [results/README.md](../README.md)。
 - `raw/`：逐次启动命令、双方日志和 stderr；`samples.json`、`summary.json` 为原始样本和汇总。
 - `environment.txt`：CPU 和编译器信息；`status.json` 记录 40 次运行通过。

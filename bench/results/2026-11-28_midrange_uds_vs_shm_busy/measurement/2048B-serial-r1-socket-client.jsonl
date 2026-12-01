@@ -1,7 +1,0 @@
-{"role":"socket_buffers","send":425984,"receive":425984,"coalesce":true}
-{"role":"client_connected","session":1,"time_ns":101964006106669681}
-{"role":"result","session":1,"bytes":2048,"batch":1,"gap_us":0,"messages":377675,"seconds":5.000007440,"msg_s":75534.888,"samples":5890,"p50_ns":13056,"p99_ns":19456,"p999_ns":29184,"max_ns":33773,"full_checks":7029,"errors":0}
-{"role":"batch_stats","minimum":1,"maximum":1,"seed":591816633,"batches":377675,"messages":377675,"prefix_count":256,"prefix_hash":17688411948589996069,"counts":[0,377675]}
-{"role":"socket_io","send_calls":449177,"short_writes":0,"write_eagain":0,"recv_calls":898327}
-{"role":"client_close","unexpected":false,"time_ns":101964012106747153}
-{"role":"client_final","completed":true,"failed":false,"sessions":1,"close_events":1,"received":449177,"base_fds":4,"final_fds":4,"ring_maps":0}

@@ -46,3 +46,5 @@ python3 bench/compare_controlled_api.py /tmp/shm-controlled-batch1 --batch-max 1
 ```
 
 `config.json` 保存完整编译命令和二进制 SHA256，`source_snapshot/` 和 `source_sha256.json` 保存实际源码；`raw/` 保存逐次命令和双方日志；`samples.json`、`summary.json`、`status.json` 保存结果与通过状态。
+
+> 2026-12-01 清理：`raw/`、`source_snapshot/` 等逐进程原始文件已从仓库移除，汇总数据保留；见 [results/README.md](../README.md)。

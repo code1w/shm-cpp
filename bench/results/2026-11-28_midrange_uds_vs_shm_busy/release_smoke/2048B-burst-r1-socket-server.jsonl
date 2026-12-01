@@ -1,5 +1,0 @@
-{"role":"ready"}
-{"role":"socket_buffers","send":425984,"receive":425984,"coalesce":true}
-{"role":"socket_io","send_calls":7088,"short_writes":0,"write_eagain":0,"recv_calls":14061}
-{"role":"server_close","time_ns":101963605739089136}
-{"role":"server_final","opened":1,"closed":1,"base_fds":4,"final_fds":4,"ring_maps":0}
