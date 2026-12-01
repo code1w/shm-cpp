@@ -1,0 +1,647 @@
+[
+  {
+    "case": "16B-serial",
+    "bytes": 16,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 1619779.471,
+      "payload_mib_s": 24.715873275756834,
+      "duplex_payload_mib_s": 49.43174655151367,
+      "rpc_range": [
+        1612863.108,
+        1632470.109
+      ],
+      "min_samples": 125650,
+      "max_rtt_us": 25.883,
+      "p50_us": 0.552,
+      "p99_us": 1.264,
+      "p999_us": 3.872,
+      "paired_rpc_gain_pct": 1888.1470518698122,
+      "paired_rpc_gain_range_pct": [
+        1868.4292413807245,
+        1890.8789976147496
+      ],
+      "paired_p50_reduction_pct": 95.4122340425532,
+      "paired_p99_reduction_pct": 92.73897058823529,
+      "paired_p999_reduction_pct": 86.12385321100918
+    },
+    "socket": {
+      "rpc_s": 81936.555,
+      "payload_mib_s": 1.2502526092529296,
+      "duplex_payload_mib_s": 2.500505218505859,
+      "rpc_range": [
+        81360.016,
+        82110.129
+      ],
+      "min_samples": 6313,
+      "max_rtt_us": 33.562,
+      "p50_us": 12.032,
+      "p99_us": 17.408,
+      "p999_us": 27.904
+    }
+  },
+  {
+    "case": "128B-serial",
+    "bytes": 128,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 1236124.373,
+      "payload_mib_s": 150.89408850097655,
+      "duplex_payload_mib_s": 301.7881770019531,
+      "rpc_range": [
+        1233124.931,
+        1236220.77
+      ],
+      "min_samples": 95950,
+      "max_rtt_us": 26.67,
+      "p50_us": 0.744,
+      "p99_us": 1.456,
+      "p999_us": 4.864,
+      "paired_rpc_gain_pct": 1423.222753189386,
+      "paired_rpc_gain_range_pct": [
+        1416.0787308213346,
+        1431.7902737172267
+      ],
+      "paired_p50_reduction_pct": 93.81648936170212,
+      "paired_p99_reduction_pct": 93.46264367816092,
+      "paired_p999_reduction_pct": 82.72727272727273
+    },
+    "socket": {
+      "rpc_s": 81151.911,
+      "payload_mib_s": 9.906239135742187,
+      "duplex_payload_mib_s": 19.812478271484373,
+      "rpc_range": [
+        80502.204,
+        81540.671
+      ],
+      "min_samples": 6235,
+      "max_rtt_us": 38.594,
+      "p50_us": 12.16,
+      "p99_us": 22.272,
+      "p999_us": 28.16
+    }
+  },
+  {
+    "case": "256B-serial",
+    "bytes": 256,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 1110784.479,
+      "payload_mib_s": 271.1876169433594,
+      "duplex_payload_mib_s": 542.3752338867188,
+      "rpc_range": [
+        1108603.471,
+        1136465.978
+      ],
+      "min_samples": 86066,
+      "max_rtt_us": 26.903,
+      "p50_us": 0.8,
+      "p99_us": 1.488,
+      "p999_us": 5.76,
+      "paired_rpc_gain_pct": 1270.5203879042695,
+      "paired_rpc_gain_range_pct": [
+        1269.8639591883361,
+        1307.240809377514
+      ],
+      "paired_p50_reduction_pct": 93.42105263157895,
+      "paired_p99_reduction_pct": 91.97635135135135,
+      "paired_p999_reduction_pct": 79.54545454545455
+    },
+    "socket": {
+      "rpc_s": 80889.236,
+      "payload_mib_s": 19.7483486328125,
+      "duplex_payload_mib_s": 39.496697265625,
+      "rpc_range": [
+        80758.458,
+        81087.211
+      ],
+      "min_samples": 6257,
+      "max_rtt_us": 32.961,
+      "p50_us": 12.16,
+      "p99_us": 18.944,
+      "p999_us": 28.16
+    }
+  },
+  {
+    "case": "512B-serial",
+    "bytes": 512,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 988012.156,
+      "payload_mib_s": 482.427810546875,
+      "duplex_payload_mib_s": 964.85562109375,
+      "rpc_range": [
+        981284.914,
+        990440.882
+      ],
+      "min_samples": 76303,
+      "max_rtt_us": 26.824,
+      "p50_us": 0.904,
+      "p99_us": 1.632,
+      "p999_us": 6.72,
+      "paired_rpc_gain_pct": 1136.0133066454487,
+      "paired_rpc_gain_range_pct": [
+        1133.5829639284514,
+        1158.6105530824984
+      ],
+      "paired_p50_reduction_pct": 92.64322916666666,
+      "paired_p99_reduction_pct": 92.69662921348315,
+      "paired_p999_reduction_pct": 76.5625
+    },
+    "socket": {
+      "rpc_s": 79547.541,
+      "payload_mib_s": 38.84157275390625,
+      "duplex_payload_mib_s": 77.6831455078125,
+      "rpc_range": [
+        78693.197,
+        79935.398
+      ],
+      "min_samples": 6086,
+      "max_rtt_us": 32.618,
+      "p50_us": 12.416,
+      "p99_us": 22.528,
+      "p999_us": 28.672
+    }
+  },
+  {
+    "case": "1024B-serial",
+    "bytes": 1024,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 771842.719,
+      "payload_mib_s": 753.7526552734375,
+      "duplex_payload_mib_s": 1507.505310546875,
+      "rpc_range": [
+        769072.566,
+        775846.467
+      ],
+      "min_samples": 59746,
+      "max_rtt_us": 33.417,
+      "p50_us": 1.152,
+      "p99_us": 1.936,
+      "p999_us": 11.648,
+      "paired_rpc_gain_pct": 888.6284294176688,
+      "paired_rpc_gain_range_pct": [
+        879.9314900119045,
+        888.8197628838027
+      ],
+      "paired_p50_reduction_pct": 90.81632653061224,
+      "paired_p99_reduction_pct": 91.40625,
+      "paired_p999_reduction_pct": 59.375
+    },
+    "socket": {
+      "rpc_s": 78461.869,
+      "payload_mib_s": 76.6229189453125,
+      "duplex_payload_mib_s": 153.245837890625,
+      "rpc_range": [
+        78072.074,
+        78482.279
+      ],
+      "min_samples": 6040,
+      "max_rtt_us": 33.303,
+      "p50_us": 12.544,
+      "p99_us": 22.528,
+      "p999_us": 28.672
+    }
+  },
+  {
+    "case": "2048B-serial",
+    "bytes": 2048,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 569309.964,
+      "payload_mib_s": 1111.9335234375,
+      "duplex_payload_mib_s": 2223.867046875,
+      "rpc_range": [
+        563333.126,
+        570739.743
+      ],
+      "min_samples": 43633,
+      "max_rtt_us": 37.122,
+      "p50_us": 1.616,
+      "p99_us": 2.464,
+      "p999_us": 12.416,
+      "paired_rpc_gain_pct": 650.9048310799043,
+      "paired_rpc_gain_range_pct": [
+        644.8543757151928,
+        656.8862008075135
+      ],
+      "paired_p50_reduction_pct": 87.62254901960785,
+      "paired_p99_reduction_pct": 86.63194444444444,
+      "paired_p999_reduction_pct": 57.826086956521735
+    },
+    "socket": {
+      "rpc_s": 75629.968,
+      "payload_mib_s": 147.71478125,
+      "duplex_payload_mib_s": 295.4295625,
+      "rpc_range": [
+        75406.282,
+        75816.527
+      ],
+      "min_samples": 5876,
+      "max_rtt_us": 36.967,
+      "p50_us": 13.056,
+      "p99_us": 18.432,
+      "p999_us": 29.184
+    }
+  },
+  {
+    "case": "3072B-serial",
+    "bytes": 3072,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 447746.059,
+      "payload_mib_s": 1311.7560322265626,
+      "duplex_payload_mib_s": 2623.5120644531253,
+      "rpc_range": [
+        442434.279,
+        450001.698
+      ],
+      "min_samples": 34231,
+      "max_rtt_us": 33.661,
+      "p50_us": 2.08,
+      "p99_us": 2.976,
+      "p999_us": 12.8,
+      "paired_rpc_gain_pct": 507.16306712868874,
+      "paired_rpc_gain_range_pct": [
+        503.0595855764121,
+        513.313497486753
+      ],
+      "paired_p50_reduction_pct": 84.52380952380952,
+      "paired_p99_reduction_pct": 87.08791208791209,
+      "paired_p999_reduction_pct": 56.52173913043479
+    },
+    "socket": {
+      "rpc_s": 73372.215,
+      "payload_mib_s": 214.9576611328125,
+      "duplex_payload_mib_s": 429.915322265625,
+      "rpc_range": [
+        73364.936,
+        73743.955
+      ],
+      "min_samples": 5723,
+      "max_rtt_us": 34.458,
+      "p50_us": 13.44,
+      "p99_us": 23.296,
+      "p999_us": 29.44
+    }
+  },
+  {
+    "case": "4096B-serial",
+    "bytes": 4096,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 375860.11,
+      "payload_mib_s": 1468.2035546875,
+      "duplex_payload_mib_s": 2936.407109375,
+      "rpc_range": [
+        375092.102,
+        386114.205
+      ],
+      "min_samples": 28952,
+      "max_rtt_us": 51.655,
+      "p50_us": 2.496,
+      "p99_us": 3.456,
+      "p999_us": 17.408,
+      "paired_rpc_gain_pct": 457.79830398556163,
+      "paired_rpc_gain_range_pct": [
+        457.4767876105153,
+        477.3573056944522
+      ],
+      "paired_p50_reduction_pct": 82.89473684210526,
+      "paired_p99_reduction_pct": 84.30232558139534,
+      "paired_p999_reduction_pct": 43.333333333333336
+    },
+    "socket": {
+      "rpc_s": 67283.896,
+      "payload_mib_s": 262.82771875,
+      "duplex_payload_mib_s": 525.6554375,
+      "rpc_range": [
+        66876.127,
+        67382.799
+      ],
+      "min_samples": 5212,
+      "max_rtt_us": 35.392,
+      "p50_us": 14.592,
+      "p99_us": 22.016,
+      "p999_us": 30.72
+    }
+  },
+  {
+    "case": "8192B-serial",
+    "bytes": 8192,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 236928.698,
+      "payload_mib_s": 1851.005453125,
+      "duplex_payload_mib_s": 3702.01090625,
+      "rpc_range": [
+        234872.126,
+        237011.887
+      ],
+      "min_samples": 72859,
+      "max_rtt_us": 52.41,
+      "p50_us": 4.0,
+      "p99_us": 5.184,
+      "p999_us": 19.968,
+      "paired_rpc_gain_pct": 291.2245246301985,
+      "paired_rpc_gain_range_pct": [
+        288.63281398337415,
+        291.6840604778775
+      ],
+      "paired_p50_reduction_pct": 75.1984126984127,
+      "paired_p99_reduction_pct": 80.52884615384616,
+      "paired_p999_reduction_pct": 38.582677165354326
+    },
+    "socket": {
+      "rpc_s": 60510.986,
+      "payload_mib_s": 472.742078125,
+      "duplex_payload_mib_s": 945.48415625,
+      "rpc_range": [
+        60435.485,
+        60560.799
+      ],
+      "min_samples": 18908,
+      "max_rtt_us": 74.87,
+      "p50_us": 16.128,
+      "p99_us": 26.624,
+      "p999_us": 32.512
+    }
+  },
+  {
+    "case": "16384B-serial",
+    "bytes": 16384,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 139701.017,
+      "payload_mib_s": 2182.828390625,
+      "duplex_payload_mib_s": 4365.65678125,
+      "rpc_range": [
+        139205.623,
+        139738.054
+      ],
+      "min_samples": 43326,
+      "max_rtt_us": 44.929,
+      "p50_us": 6.848,
+      "p99_us": 11.392,
+      "p999_us": 22.784,
+      "paired_rpc_gain_pct": 166.79983962333407,
+      "paired_rpc_gain_range_pct": [
+        165.47241262815749,
+        167.24289862485034
+      ],
+      "paired_p50_reduction_pct": 63.35616438356164,
+      "paired_p99_reduction_pct": 60.619469026548664,
+      "paired_p999_reduction_pct": 35.507246376811594
+    },
+    "socket": {
+      "rpc_s": 52361.732,
+      "payload_mib_s": 818.1520625,
+      "duplex_payload_mib_s": 1636.304125,
+      "rpc_range": [
+        52288.781,
+        52436.945
+      ],
+      "min_samples": 16403,
+      "max_rtt_us": 99.506,
+      "p50_us": 18.688,
+      "p99_us": 28.928,
+      "p999_us": 35.328
+    }
+  },
+  {
+    "case": "32768B-serial",
+    "bytes": 32768,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 80934.875,
+      "payload_mib_s": 2529.21484375,
+      "duplex_payload_mib_s": 5058.4296875,
+      "rpc_range": [
+        80628.833,
+        81027.29
+      ],
+      "min_samples": 25129,
+      "max_rtt_us": 55.864,
+      "p50_us": 12.032,
+      "p99_us": 19.712,
+      "p999_us": 28.416,
+      "paired_rpc_gain_pct": 98.80896945116824,
+      "paired_rpc_gain_range_pct": [
+        98.09098018250775,
+        98.9003630746493
+      ],
+      "paired_p50_reduction_pct": 50.0,
+      "paired_p99_reduction_pct": 47.01492537313433,
+      "paired_p999_reduction_pct": 31.481481481481477
+    },
+    "socket": {
+      "rpc_s": 40709.871,
+      "payload_mib_s": 1272.18346875,
+      "duplex_payload_mib_s": 2544.3669375,
+      "rpc_range": [
+        40702.93,
+        40737.628
+      ],
+      "min_samples": 12863,
+      "max_rtt_us": 56.353,
+      "p50_us": 24.064,
+      "p99_us": 35.328,
+      "p999_us": 41.472
+    }
+  },
+  {
+    "case": "65536B-serial",
+    "bytes": 65536,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 43791.141,
+      "payload_mib_s": 2736.9463125,
+      "duplex_payload_mib_s": 5473.892625,
+      "rpc_range": [
+        43742.352,
+        43881.781
+      ],
+      "min_samples": 218712,
+      "max_rtt_us": 79.241,
+      "p50_us": 21.76,
+      "p99_us": 32.768,
+      "p999_us": 42.496,
+      "paired_rpc_gain_pct": 61.882541768415145,
+      "paired_rpc_gain_range_pct": [
+        61.34787885972273,
+        62.08976199543335
+      ],
+      "paired_p50_reduction_pct": 39.28571428571429,
+      "paired_p99_reduction_pct": 36.0,
+      "paired_p999_reduction_pct": 27.73109243697479
+    },
+    "socket": {
+      "rpc_s": 27051.182,
+      "payload_mib_s": 1690.698875,
+      "duplex_payload_mib_s": 3381.39775,
+      "rpc_range": [
+        26986.499,
+        27196.999
+      ],
+      "min_samples": 134933,
+      "max_rtt_us": 4287.564,
+      "p50_us": 35.84,
+      "p99_us": 51.2,
+      "p999_us": 59.392
+    }
+  },
+  {
+    "case": "131072B-serial",
+    "bytes": 131072,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 23042.392,
+      "payload_mib_s": 2880.299,
+      "duplex_payload_mib_s": 5760.598,
+      "rpc_range": [
+        23014.296,
+        23233.867
+      ],
+      "min_samples": 115072,
+      "max_rtt_us": 106.217,
+      "p50_us": 41.984,
+      "p99_us": 58.368,
+      "p999_us": 72.704,
+      "paired_rpc_gain_pct": 29.46826320958309,
+      "paired_rpc_gain_range_pct": [
+        28.06835116498143,
+        30.67601968030267
+      ],
+      "paired_p50_reduction_pct": 23.364485981308412,
+      "paired_p99_reduction_pct": 17.85714285714286,
+      "paired_p999_reduction_pct": 14.28571428571429
+    },
+    "socket": {
+      "rpc_s": 17945.608,
+      "payload_mib_s": 2243.201,
+      "duplex_payload_mib_s": 4486.402,
+      "rpc_range": [
+        17611.721,
+        17992.261
+      ],
+      "min_samples": 88059,
+      "max_rtt_us": 811.367,
+      "p50_us": 54.272,
+      "p99_us": 70.656,
+      "p999_us": 82.944
+    }
+  },
+  {
+    "case": "524288B-serial",
+    "bytes": 524288,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 5097.428,
+      "payload_mib_s": 2548.714,
+      "duplex_payload_mib_s": 5097.428,
+      "rpc_range": [
+        5078.386,
+        5128.898
+      ],
+      "min_samples": 25392,
+      "max_rtt_us": 418.167,
+      "p50_us": 188.416,
+      "p99_us": 221.184,
+      "p999_us": 243.712,
+      "paired_rpc_gain_pct": 54.51392068870775,
+      "paired_rpc_gain_range_pct": [
+        52.77173281960048,
+        54.59948689532852
+      ],
+      "paired_p50_reduction_pct": 36.111111111111114,
+      "paired_p99_reduction_pct": 34.14634146341463,
+      "paired_p999_reduction_pct": 35.32608695652174
+    },
+    "socket": {
+      "rpc_s": 3319.376,
+      "payload_mib_s": 1659.688,
+      "duplex_payload_mib_s": 3319.376,
+      "rpc_range": [
+        3297.183,
+        3324.166
+      ],
+      "min_samples": 16486,
+      "max_rtt_us": 1935.263,
+      "p50_us": 294.912,
+      "p99_us": 335.872,
+      "p999_us": 376.832
+    }
+  },
+  {
+    "case": "1048576B-serial",
+    "bytes": 1048576,
+    "profile": "serial",
+    "minimum": 1,
+    "maximum": 1,
+    "shm-busy": {
+      "rpc_s": 1240.178,
+      "payload_mib_s": 1240.178,
+      "duplex_payload_mib_s": 2480.356,
+      "rpc_range": [
+        1238.138,
+        1242.409
+      ],
+      "min_samples": 6191,
+      "max_rtt_us": 1096.226,
+      "p50_us": 794.624,
+      "p99_us": 942.08,
+      "p999_us": 991.232,
+      "paired_rpc_gain_pct": 42.03802178596341,
+      "paired_rpc_gain_range_pct": [
+        41.65106924340674,
+        42.09320624638308
+      ],
+      "paired_p50_reduction_pct": 29.71014492753623,
+      "paired_p99_reduction_pct": 26.282051282051277,
+      "paired_p999_reduction_pct": 32.22222222222222
+    },
+    "socket": {
+      "rpc_s": 874.076,
+      "payload_mib_s": 874.076,
+      "duplex_payload_mib_s": 1748.152,
+      "rpc_range": [
+        873.131,
+        874.362
+      ],
+      "min_samples": 4366,
+      "max_rtt_us": 4201.975,
+      "p50_us": 1130.496,
+      "p99_us": 1277.952,
+      "p999_us": 1474.56
+    }
+  }
+]

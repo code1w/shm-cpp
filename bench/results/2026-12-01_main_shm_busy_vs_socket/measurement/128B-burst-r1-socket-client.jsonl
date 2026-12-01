@@ -1,0 +1,12 @@
+{"role":"socket_buffers","send":425984,"receive":425984,"coalesce":true}
+{"role":"client_connected","session":1,"time_ns":102181370991364027}
+{"role":"client_tick","session":1,"replies":1824334}
+{"role":"client_tick","session":1,"replies":3723650}
+{"role":"client_tick","session":1,"replies":5591008}
+{"role":"client_tick","session":1,"replies":7468933}
+{"role":"client_tick","session":1,"replies":9360916}
+{"role":"result","session":1,"bytes":128,"batch":64,"gap_us":0,"messages":9399161,"seconds":5.000007453,"msg_s":1879829.398,"samples":146576,"p50_ns":17920,"p99_ns":24832,"p999_ns":35328,"max_ns":209091,"full_checks":174766,"errors":0}
+{"role":"batch_stats","minimum":1,"maximum":64,"seed":324520936,"batches":289579,"messages":9399161,"prefix_count":256,"prefix_hash":203921282131967511,"counts":[0,4556,4514,4571,4555,4575,4428,4480,4529,4548,4556,4572,4491,4373,4552,4634,4460,4566,4626,4618,4612,4359,4509,4544,4396,4634,4547,4628,4445,4534,4576,4592,4639,4523,4588,4519,4501,4575,4474,4588,4350,4512,4538,4548,4488,4490,4494,4474,4449,4500,4454,4572,4529,4532,4602,4576,4544,4592,4452,4511,4463,4444,4480,4425,4573]}
+{"role":"socket_io","send_calls":345513,"short_writes":0,"write_eagain":0,"recv_calls":691014}
+{"role":"client_close","unexpected":false,"time_ns":102181376991432440}
+{"role":"client_final","completed":true,"failed":false,"sessions":1,"close_events":1,"received":11223495,"base_fds":4,"final_fds":4,"ring_maps":0}

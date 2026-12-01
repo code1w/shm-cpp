@@ -1,5 +1,7 @@
 # Echo Benchmark: Unix Socket vs Shared Memory
 
+最新 main 分支 SHM busy vs Unix socket 全面对比见 [2026-12-01 main 分支随机批量 + 串行 ping-pong](results/2026-12-01_main_shm_busy_vs_socket/README.md)：15 尺寸 × 随机 1–8/1–64 × socket/busy/eventfd 3 轮，另有全尺寸 batch1 串行对照和双方 CPU 占用；同协议下与 11-24 结果 busy 中位 +6.0%。
+
 最新固定batch1结果见 [2026-11-23 Batch1 15尺寸对比](results/2026-11-23_batch1_shm_vs_socket/README.md)，逐请求全量记录RTT。
 
 最新扩展尺寸结果见 [2026-11-23 15尺寸对比](results/2026-11-23_expanded_shm_vs_socket/README.md)，覆盖128B至512KiB新增点并重测锚点。该轮使用CPU1/3 NUMA1，参数和范围以报告为准。

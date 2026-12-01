@@ -1,0 +1,97 @@
+{
+  "commit": "da449f41d9607220f40426eba084ff14f13def01",
+  "binary_sha256": "e4e79e58dc7615b133748dfe2305be95e0ee299738e8f1faee81f2f6b014c051",
+  "compile_flags": "CXX_DEFINES = ",
+  "smoke_random_batch": {
+    "state": "passed",
+    "completed": 90,
+    "total": 90
+  },
+  "measurement": {
+    "state": "passed",
+    "completed": 270,
+    "total": 270
+  },
+  "measurement_completed": {
+    "completed": true,
+    "smoke": false,
+    "records": 270,
+    "rounds": 3,
+    "seconds": 5,
+    "modes": [
+      "shm-eventfd",
+      "shm-busy",
+      "socket"
+    ],
+    "sizes": [
+      16,
+      128,
+      256,
+      512,
+      1024,
+      2048,
+      3072,
+      4096,
+      8192,
+      16384,
+      32768,
+      65536,
+      131072,
+      524288,
+      1048576
+    ],
+    "server_cpu": 1,
+    "client_cpu": 3,
+    "distribution": "uniform_batches",
+    "seed_reset_after_warmup": true,
+    "prefix_length": 256,
+    "socket_coalesced": true
+  },
+  "serial": {
+    "state": "passed",
+    "completed": 90,
+    "total": 90
+  },
+  "serial_completed": {
+    "completed": true,
+    "smoke": false,
+    "records": 90,
+    "rounds": 3,
+    "seconds": 5,
+    "modes": [
+      "shm-busy",
+      "socket"
+    ],
+    "sizes": [
+      16,
+      128,
+      256,
+      512,
+      1024,
+      2048,
+      3072,
+      4096,
+      8192,
+      16384,
+      32768,
+      65536,
+      131072,
+      524288,
+      1048576
+    ],
+    "server_cpu": 1,
+    "client_cpu": 3,
+    "distribution": "serial_batch1",
+    "seed_reset_after_warmup": true,
+    "prefix_length": 256,
+    "socket_coalesced": true
+  },
+  "cpu_cost_configs": 10,
+  "total_rpc_measurement": 1355477578,
+  "random_prefix_groups_verified": 90,
+  "all_prefix_count_256": true,
+  "fd_leak_checks": "client base_fds==final_fds, ring_maps==0; server opened==closed, base_fds==final_fds (every run)",
+  "sanitizer": "not run in this round (ASan/UBSan smoke was run for the same protocol on 2026-11-24)",
+  "python": "3.8.2",
+  "date": "2026-12-01"
+}

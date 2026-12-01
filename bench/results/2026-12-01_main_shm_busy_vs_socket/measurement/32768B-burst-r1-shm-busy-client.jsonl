@@ -1,0 +1,10 @@
+{"role":"client_connected","session":1,"time_ns":102181743505698903}
+{"role":"client_tick","session":1,"replies":184220}
+{"role":"client_tick","session":1,"replies":369936}
+{"role":"client_tick","session":1,"replies":560367}
+{"role":"client_tick","session":1,"replies":747234}
+{"role":"client_tick","session":1,"replies":936971}
+{"role":"result","session":1,"bytes":32768,"batch":64,"gap_us":0,"messages":942525,"seconds":5.000013876,"msg_s":188504.477,"samples":58454,"p50_ns":116736,"p99_ns":204800,"p999_ns":231424,"max_ns":255087,"full_checks":17520,"errors":0}
+{"role":"batch_stats","minimum":1,"maximum":64,"seed":324594718,"batches":29104,"messages":942525,"prefix_count":256,"prefix_hash":11404328538706970193,"counts":[0,444,421,430,468,478,459,456,432,423,426,502,463,434,503,464,482,500,455,438,501,475,450,470,502,450,431,456,440,478,466,507,423,443,451,422,448,470,431,439,486,438,416,459,460,431,410,488,461,487,428,463,418,445,459,488,467,449,435,460,429,476,411,442,467]}
+{"role":"client_close","unexpected":false,"time_ns":102181749505813410}
+{"role":"client_final","completed":true,"failed":false,"sessions":1,"close_events":1,"received":1126745,"base_fds":4,"final_fds":4,"ring_maps":0}
