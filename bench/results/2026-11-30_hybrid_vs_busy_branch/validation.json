@@ -1,9 +1,0 @@
-{
-  "runs": 20,
-  "state": "passed",
-  "rounds": 5,
-  "paired_seed_and_prefix_verified": true,
-  "source_commits_pinned": true,
-  "binaries_independently_built": true,
-  "binary_sha256_verified": true
-}

@@ -196,7 +196,7 @@ python3 bench/analyze_chain.py \
 
 ## 9. 当前本机验证结果与限制
 
-本次仓库验证使用一台机器的TCP回环，报告见[四进程TCP回环验证报告](results/2026-11-24_sidecar_chain_loopback/README.md)。真实跨机RPC/s/RTT/MiB/s需要使用双机部署脚本采集，不能把回环数字直接代入跨机网络。
+本次仓库验证使用一台机器的TCP回环（2026-11-24 四进程回环验证报告，结果目录已归档至 git 历史 `66d24b78`）。真实跨机RPC/s/RTT/MiB/s需要使用双机部署脚本采集，不能把回环数字直接代入跨机网络。
 
 本机段占比变化、TCP带宽/RTT、sidecar CPU瓶颈和world业务耗时，会决定最终收益。即使某个本机测试显示十倍加速，也只有端到端测量才能回答当前部署究竟提升多少。
 
@@ -229,4 +229,4 @@ SHM端点要求所有序列化目的地址都在共享区，sidecar要求所有�
 这些计数/地址检查在三个模式中都启用，其少量成本包含在结果内。
 报告`duplex_protobuf_mib_s`是双向Protobuf消息流量，`duplex_payload_mib_s`是扣除Protobuf字段开销的业务payload流量；`duplex_tcp_framed_mib_s`包含16B应用帧头但不包含TCP/IP开销。
 
-本轮完整结果：[Protobuf直接编码15种长度对比](results/2026-11-24_protobuf_chain_loopback/README.md)。
+本轮完整结果：2026-11-24 Protobuf直接编码15种长度对比（结果目录已归档至 git 历史 `66d24b78`）。

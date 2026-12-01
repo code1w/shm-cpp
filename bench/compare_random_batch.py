@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Serial, paired three-transport comparison with reproducible variable batches."""
+"""Serial, paired transport comparison with reproducible variable batches.
+Default modes are SHM busy polling and Unix socket; pass --modes shm-busy,shm-eventfd,socket
+to also measure eventfd. Per the 2026-12-01 memo, eventfd is no longer part of routine runs."""
 import argparse
 import hashlib
 import json
@@ -11,7 +13,8 @@ import tempfile
 import time
 
 SIZES = [16, 128, 256, 512, 1024, 2048, 3072, 4096, 8192, 16384, 32768, 65536, 131072, 524288, 1048576]
-MODES = ['shm-eventfd', 'shm-busy', 'socket']
+MODES = ['shm-busy', 'socket']
+ALL_MODES = ('shm-busy', 'shm-eventfd', 'socket')
 interrupted = False
 
 
@@ -121,8 +124,11 @@ def main():
     p.add_argument('--server-cpu', type=int, default=1)
     p.add_argument('--client-cpu', type=int, default=3)
     p.add_argument('--sizes', type=int, nargs='+', default=SIZES)
+    p.add_argument('--modes', default=','.join(MODES), help='Comma-separated subset of ' + ','.join(ALL_MODES))
     args = p.parse_args()
-    if args.server_cpu == args.client_cpu or args.seconds <= 0 or args.rounds <= 0 or any(s not in SIZES for s in args.sizes):
+    modes = args.modes.split(',')
+    if args.server_cpu == args.client_cpu or args.seconds <= 0 or args.rounds <= 0 or any(s not in SIZES for s in args.sizes) \
+            or not modes or len(set(modes)) != len(modes) or any(m not in ALL_MODES for m in modes):
         print('Invalid options', file=sys.stderr)
         return 2
     args.binary = str(Path(args.binary).resolve())
@@ -139,7 +145,7 @@ def main():
         for profile, high in [('small', min(8, cap // 2)), ('burst', cap)]:
             cases.append((size, 1, high, profile))
     samples = []
-    total = len(cases) * len(MODES) * (1 if args.smoke else args.rounds)
+    total = len(cases) * len(modes) * (1 if args.smoke else args.rounds)
     (out / 'binary.sha256').write_text(hashlib.sha256(Path(args.binary).read_bytes()).hexdigest() + '  ' + args.binary + '\n')
     for repeat in range(1 if args.smoke else args.rounds):
         order = list(enumerate(cases))
@@ -148,8 +154,8 @@ def main():
         for index, (size, low, high, profile) in order:
             seed = 0x13579BDF + index * 4099 + repeat * 65537
             block = []
-            for position in range(3):
-                mode = MODES[(index + repeat + position) % 3]
+            for position in range(len(modes)):
+                mode = modes[(index + repeat + position) % len(modes)]
                 result = run_case(args, out, size, low, high, profile, mode, repeat + 1, position, seed)
                 if result is None:
                     (out / 'status.json').write_text(json.dumps(dict(state='failed', completed=len(samples), total=total)) + '\n')
@@ -163,7 +169,7 @@ def main():
                 print('Random prefix mismatch', block[0]['case'], file=sys.stderr)
                 return 1
     (out / 'completed.json').write_text(json.dumps(dict(completed=True, smoke=args.smoke, records=len(samples),
-        rounds=1 if args.smoke else args.rounds, seconds=.3 if args.smoke else args.seconds, modes=MODES,
+        rounds=1 if args.smoke else args.rounds, seconds=.3 if args.smoke else args.seconds, modes=modes,
         sizes=args.sizes, server_cpu=args.server_cpu, client_cpu=args.client_cpu, distribution='uniform_batches',
         seed_reset_after_warmup=True, prefix_length=256, socket_coalesced=True)) + '\n')
     (out / 'status.json').write_text(json.dumps(dict(state='passed', completed=len(samples), total=total)) + '\n')

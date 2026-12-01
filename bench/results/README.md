@@ -1,15 +1,10 @@
 # 基准结果归档
 
-每个子目录对应一次测量，`README.md` 是结论与完整表格，`summary.json` / `samples.json` 是分析脚本读取的聚合数据，`*.png` / `*.svg` 是尺寸曲线。索引与历史结论见 [bench.md](../bench.md)、[chain.md](../chain.md)、[random_batch.md](../random_batch.md)。
+只保留最近一次测量的完整结果目录。`README.md` 是结论与完整表格，`summary.json` / `samples.json` 是分析脚本读取的聚合数据，`*.png` / `*.svg` 是尺寸曲线。索引与历史结论见 [bench.md](../bench.md)、[chain.md](../chain.md)、[random_batch.md](../random_batch.md)。
 
 ## 2026-12-01 清理
 
-仓库曾跟踪约 138 MB、2.2 万个基准文件，其中绝大部分是逐进程原始日志。本次移除了：
-
-- `*.jsonl`、`*.stderr`、`*.command.json`：每次测量的逐进程输出与命令记录；
-- `raw/`、`source_snapshot*/`：原始运行目录和源码副本；
-- `*.log`：构建、配置、进度与控制台日志；
-- 7 天 soak 的 `server.jsonl` / `client.jsonl` / `resources.csv` / 控制台日志（`result.json` 等汇总保留）；
-- 无 README、无引用的 `2026-11-10_final/`。
-
-上述文件保留在 git 历史中（提交 `da449f4` 及之前）。个别 README 中"原始资料"段落仍按测量时的目录结构描述，请以本说明为准。各目录内的 `run*.py` / `analyze*.py` 保留，配合 `bench/` 下的驱动脚本可重跑。
+- 移除 2026-11-07 至 2026-11-30 的全部结果目录（各轮 SHM vs socket、随机批量、chain 回环、registration、asio/controlled 对照、7 天 soak 等），只保留 `2026-12-01_main_shm_busy_vs_socket/`。
+- 更早一轮已先移除逐进程原始日志（`*.jsonl`、`*.stderr`、`*.command.json`、`raw/`、`source_snapshot*/`、`*.log`）。
+- 被删除的报告与汇总保留在 git 历史 `66d24b78`；原始逐进程日志保留在 `1c1a3c81` 及之前。
+- 串行 ping-pong、分析与 CPU 成本脚本已移至 `bench/compare_serial.py`、`bench/analyze_serial.py`、`bench/plot_serial.py`、`bench/cpu_cost.py`，不随结果目录删除。

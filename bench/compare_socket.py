@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paired application comparison: current SHM/eventfd vs coalesced UDS.
+"""Paired application comparison: SHM busy polling vs coalesced UDS (eventfd no longer measured, see the memo in bench.md).
 Usage: compare_socket.py BINARY OUTPUT [--smoke]
 """
 import argparse
@@ -44,10 +44,11 @@ try:
    if a.transport!='both':sides=[a.transport]
    for position,side in enumerate(sides):
     directory=Path(tempfile.mkdtemp(prefix='shm-socket-ab-'));path=str(directory/'ipc.sock');label=f'{name}-r{repeat+1}-{side}'
-    server=launch('server',path,label+'-server',['--transport',side]+(['--bytes',size,'--batch',batch,'--single-type',1] if a.expanded else []));deadline=time.monotonic()+8
+    busy=['--busy-poll',1] if side=='shm' else []
+    server=launch('server',path,label+'-server',['--transport',side]+busy+(['--bytes',size,'--batch',batch,'--single-type',1] if a.expanded else []));deadline=time.monotonic()+8
     while not any(x['role']=='ready' for x in records(server.file)):
      assert server.poll() is None and time.monotonic()<deadline;time.sleep(.02)
-    client=launch('client',path,label+'-client',['--transport',side]+(['--single-type',1] if a.expanded else [])+['--bytes',size,'--batch',batch,'--gap-us',gap,'--stride',stride,'--warmup',0 if a.smoke else 1,'--seconds',.3 if a.smoke else 10])
+    client=launch('client',path,label+'-client',['--transport',side]+busy+(['--single-type',1] if a.expanded else [])+['--bytes',size,'--batch',batch,'--gap-us',gap,'--stride',stride,'--warmup',0 if a.smoke else 1,'--seconds',.3 if a.smoke else 10])
     code=client.wait(timeout=25);assert code==0,(label,code)
     data=records(client.file);result=[x for x in data if x['role']=='result'][0];final=data[-1]
     assert final['role']=='client_final' and final['completed'] and not final['failed'] and final['base_fds']==final['final_fds'] and final['ring_maps']==0
@@ -60,7 +61,7 @@ try:
     if Path(path).exists():Path(path).unlink()
     directory.rmdir()
     print(label,'RPC/s',round(result['msg_s']),'P99.9 us',result['p999_ns']/1000,flush=True)
- (out/'completed.json').write_text(json.dumps({'completed':True,'smoke':a.smoke,'records':len(results),'socket_coalesced':True,'expanded':a.expanded,'batch1':a.batch1,'server_cpu':a.server_cpu,'client_cpu':a.client_cpu,'single_type_codec':a.expanded})+'\n')
+ (out/'completed.json').write_text(json.dumps({'completed':True,'smoke':a.smoke,'records':len(results),'socket_coalesced':True,'shm_busy_poll':True,'expanded':a.expanded,'batch1':a.batch1,'server_cpu':a.server_cpu,'client_cpu':a.client_cpu,'single_type_codec':a.expanded})+'\n')
 finally:
  for child in children:
   if child.poll() is None:child.kill();child.wait()

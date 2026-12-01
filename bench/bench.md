@@ -2,11 +2,7 @@
 
 最新 main 分支 SHM busy vs Unix socket 全面对比见 [2026-12-01 main 分支随机批量 + 串行 ping-pong](results/2026-12-01_main_shm_busy_vs_socket/README.md)：15 尺寸 × 随机 1–8/1–64 × socket/busy/eventfd 3 轮，另有全尺寸 batch1 串行对照和双方 CPU 占用；同协议下与 11-24 结果 busy 中位 +6.0%。
 
-最新固定batch1结果见 [2026-11-23 Batch1 15尺寸对比](results/2026-11-23_batch1_shm_vs_socket/README.md)，逐请求全量记录RTT。
-
-最新扩展尺寸结果见 [2026-11-23 15尺寸对比](results/2026-11-23_expanded_shm_vs_socket/README.md)，覆盖128B至512KiB新增点并重测锚点。该轮使用CPU1/3 NUMA1，参数和范围以报告为准。
-
-最新的应用层吞吐与逐请求 RTT 对比见 [2026-11-21 SHM vs Unix socket](results/2026-11-21_latest_shm_vs_socket/README.md)，两端使用共同 codec 和 EventLoop。下方为历史传输层 busy-poll 测量，两类路径应分别解读。
+2026-12-01 之前的结果目录（2026-11-07 至 2026-11-30 的各轮 SHM vs socket、随机批量、chain 回环、registration、asio/controlled 对照与 7 天 soak）已从仓库移除，报告与数据可在 git 历史 `66d24b78` 及之前查看；复现脚本仍在 `bench/`。下方为历史传输层 busy-poll 测量，与当前应用层结果应分别解读。
 
 ## 测试环境
 

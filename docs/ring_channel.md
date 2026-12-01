@@ -779,13 +779,13 @@ Client 进程                                        Server 进程
 | **端到端 RTT** |                                   | **~2-10μs（读方睡眠，需 eventfd 唤醒）** |
 | **忙轮询 RTT** |                                   | **~200-500ns（无 eventfd）**              |
 
-实测数据见 `bench/results/`：`2026-11-10_shm_vs_socket` 中 64B ping-pong RTT 约 450ns，Unix socket 约 10µs。
+实测数据（2026-11-10 历史测量，结果目录已归档至 git 历史）：64B ping-pong RTT 约 450ns，Unix socket 约 10µs。
 
 ### 9.2 吞吐量
 
-端到端吞吐（`bench/results/2026-11-10_shm_vs_socket`，-O2，中位数）：64B 约 3000 万 msg/s（约 1.9 GB/s），16KB 约 24.8 GB/s，大消息（≥1MB）受内存带宽限制。相对 Unix socket，小包领先约 45–49 倍，1–2MB 约 1.6–1.7 倍。
+端到端吞吐（2026-11-10 历史测量，-O2，中位数）：64B 约 3000 万 msg/s（约 1.9 GB/s），16KB 约 24.8 GB/s，大消息（≥1MB）受内存带宽限制。相对 Unix socket，小包领先约 45–49 倍，1–2MB 约 1.6–1.7 倍。
 
-读方持续忙碌（有积压）时，`reader_wait` 使写方只在读方睡眠时才写 eventfd，忙碌期间省掉每条消息一次的 `write` syscall；batch=1（ping-pong）读方每次都要睡眠，无变化。具体对比见 `bench/results/` 中 `bench_app` 的 batch 扫描日志。
+读方持续忙碌（有积压）时，`reader_wait` 使写方只在读方睡眠时才写 eventfd，忙碌期间省掉每条消息一次的 `write` syscall；batch=1（ping-pong）读方每次都要睡眠，无变化。具体对比曾记录于 `bench_app` 的 batch 扫描日志（已归档）。
 
 ### 9.3 相比传统 IPC 的优势
 

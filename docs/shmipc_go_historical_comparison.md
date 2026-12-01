@@ -2,7 +2,7 @@
 
 本报告仅整理现有数据，没有执行本轮双方同机 PK。Go 为 README 的历史表，C++ 为 2026-11-23 batch1 与 2026-11-24 随机 batch 双进程结果；完整 sidecar/TCP 链路不用于这次历史对照。
 
-来源：[Go README Performance Testing](https://github.com/cloudwego/shmipc-go/blob/55c241eea321071278d1ee7f7c46292d23e50a5b/README.md#performance-testing)、[Go benchmark 源码](https://github.com/cloudwego/shmipc-go/blob/55c241eea321071278d1ee7f7c46292d23e50a5b/bench_test.go)、[C++ batch1](../bench/results/2026-11-23_batch1_shm_vs_socket/README.md)、[C++ 随机 batch](../bench/results/2026-11-24_random_batch_shm_vs_socket/README.md)。
+来源：[Go README Performance Testing](https://github.com/cloudwego/shmipc-go/blob/55c241eea321071278d1ee7f7c46292d23e50a5b/README.md#performance-testing)、[Go benchmark 源码](https://github.com/cloudwego/shmipc-go/blob/55c241eea321071278d1ee7f7c46292d23e50a5b/bench_test.go)、C++ batch1（2026-11-23）与 C++ 随机 batch（2026-11-24）测量，结果目录已归档至 git 历史 `66d24b78`。
 
 ## 吞吐：换算成请求/回复对数
 

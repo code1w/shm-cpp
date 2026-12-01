@@ -15,6 +15,8 @@ for row, profile in enumerate(['small', 'burst']):
     points = sorted((x for x in data if x['profile'] == profile), key=lambda x: x['bytes'])
     sizes = [x['bytes'] for x in points]
     for mode, color in colors.items():
+        if mode not in data[0]:
+            continue
         axes[row, 0].plot(sizes, [x[mode]['rpc_s'] for x in points], marker='o', ms=3, label=mode, color=color)
         axes[row, 0].fill_between(sizes, [x[mode]['rpc_range'][0] for x in points],
                                [x[mode]['rpc_range'][1] for x in points], color=color, alpha=.12)
