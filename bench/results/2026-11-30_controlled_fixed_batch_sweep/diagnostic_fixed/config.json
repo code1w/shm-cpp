@@ -1,0 +1,133 @@
+{
+  "legacy_commit": "157269e903f0f3e80d5a6df9fd3d22366c5b2fde",
+  "asio_commit": "a63d4af53f2f760494b3a45b252ce779f5e7c944",
+  "rounds": 2,
+  "seconds": 3.0,
+  "warmup": 1,
+  "cpus": [
+    9,
+    13
+  ],
+  "frame_bytes": 1036,
+  "pod_bytes": 1024,
+  "reply": "decode+encode, reused object, shared pod_message_codec",
+  "batch": "uniform random 1..128; same paired seed; first 256 hash checked",
+  "batch_min": 1,
+  "batch_max": 128,
+  "workloads": [
+    [
+      1,
+      1
+    ],
+    [
+      2,
+      2
+    ],
+    [
+      4,
+      4
+    ],
+    [
+      8,
+      8
+    ],
+    [
+      16,
+      16
+    ],
+    [
+      32,
+      32
+    ],
+    [
+      64,
+      64
+    ],
+    [
+      128,
+      128
+    ]
+  ],
+  "diagnostic": true,
+  "rtt": "same driver: hash sampling stride 64, timestamp and payload checks, histogram",
+  "flags": [
+    "c++",
+    "-std=c++17",
+    "-O3",
+    "-DNDEBUG",
+    "-pthread",
+    "-Wall",
+    "-Wextra",
+    "-pedantic"
+  ],
+  "build_commands": {
+    "legacy_server": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/legacy/include",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/include",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/bench/bench_controlled_legacy_server.cpp",
+      "-o",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/build/legacy_server"
+    ],
+    "legacy_client": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/legacy/include",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/include",
+      "-DSHM_BENCH_CONTROLLED_LEGACY",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/bench/bench_async_echo.cpp",
+      "-o",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/build/legacy_client"
+    ],
+    "asio_server": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/include",
+      "-DSHM_ECHO_DECODE_REPLY",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/src/async_echo_server.cpp",
+      "-o",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/build/asio_server"
+    ],
+    "asio_client": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/include",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/source_snapshot/bench/bench_async_echo.cpp",
+      "-o",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/build/asio_client"
+    ]
+  },
+  "binary_sha256": {
+    "legacy_server": "569ab4b7bd1203806b77cf345b202df54bd34165360ddeb24a679d23641cde79",
+    "legacy_client": "ae12210aae9c13e7ae65f37f8333429d6e5a5856848e76aab160b4fb6cb665cb",
+    "asio_server": "63a5e22e4e03a01ea8a3d7a62cdcdf3ba9ab16944098312bf0dfe60361346be9",
+    "asio_client": "e76050fd6be341a52375e5cf4fa40b80b9333b280d40b28bbced40ca9d703c03"
+  },
+  "legacy_adaptation": "Only benchmark codec/driver adapter and appended public error enum; legacy transport/event loop unchanged. any holds stable POD pointer, no per-message allocation.",
+  "intrinsic_differences": "Transport scheduling, codec dispatch/type erasure, ring send/receive and notification paths are implementation differences under test. Startup/handshake excluded from timing. Exceptions enabled in both builds."
+}

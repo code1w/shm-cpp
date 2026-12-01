@@ -1,0 +1,166 @@
+{
+  "legacy_commit": "157269e903f0f3e80d5a6df9fd3d22366c5b2fde",
+  "asio_commit": "a63d4af53f2f760494b3a45b252ce779f5e7c944",
+  "rounds": 2,
+  "seconds": 3.0,
+  "warmup": 1,
+  "cpus": [
+    9,
+    13
+  ],
+  "frame_bytes": 1032,
+  "serialized_bytes": 1024,
+  "application_payload_bytes": 1012,
+  "codec": "protobuf",
+  "reply": "decode+encode, reused object, shared codec",
+  "batch": "uniform random 1..128; same paired seed; first 256 hash checked",
+  "batch_min": 1,
+  "batch_max": 128,
+  "workloads": [
+    [
+      1,
+      1
+    ],
+    [
+      2,
+      2
+    ],
+    [
+      4,
+      4
+    ],
+    [
+      8,
+      8
+    ],
+    [
+      16,
+      16
+    ],
+    [
+      32,
+      32
+    ],
+    [
+      64,
+      64
+    ],
+    [
+      128,
+      128
+    ],
+    [
+      1,
+      128
+    ]
+  ],
+  "diagnostic": true,
+  "rtt": "same driver: hash sampling stride 64, timestamp and payload checks, histogram",
+  "flags": [
+    "c++",
+    "-std=c++17",
+    "-O3",
+    "-DNDEBUG",
+    "-pthread",
+    "-Wall",
+    "-Wextra",
+    "-pedantic"
+  ],
+  "build_commands": {
+    "legacy_server": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/legacy/include",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/include",
+      "-DSHM_BENCH_PROTOBUF",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build",
+      "-I/home/dev/github/shm-cpp/3rd/protobuf/include",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/bench/bench_controlled_legacy_server.cpp",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build/chain_bench.pb.cc",
+      "/home/dev/github/shm-cpp/3rd/protobuf/lib64/libprotobuf.a",
+      "-o",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build/legacy_server"
+    ],
+    "legacy_client": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/legacy/include",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/include",
+      "-DSHM_BENCH_CONTROLLED_LEGACY",
+      "-DSHM_BENCH_PROTOBUF",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build",
+      "-I/home/dev/github/shm-cpp/3rd/protobuf/include",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/bench/bench_async_echo.cpp",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build/chain_bench.pb.cc",
+      "/home/dev/github/shm-cpp/3rd/protobuf/lib64/libprotobuf.a",
+      "-o",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build/legacy_client"
+    ],
+    "asio_server": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/include",
+      "-DSHM_ECHO_DECODE_REPLY",
+      "-DSHM_BENCH_PROTOBUF",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build",
+      "-I/home/dev/github/shm-cpp/3rd/protobuf/include",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/src/async_echo_server.cpp",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build/chain_bench.pb.cc",
+      "/home/dev/github/shm-cpp/3rd/protobuf/lib64/libprotobuf.a",
+      "-o",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build/asio_server"
+    ],
+    "asio_client": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/include",
+      "-DSHM_BENCH_PROTOBUF",
+      "-I/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build",
+      "-I/home/dev/github/shm-cpp/3rd/protobuf/include",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/source_snapshot/bench/bench_async_echo.cpp",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build/chain_bench.pb.cc",
+      "/home/dev/github/shm-cpp/3rd/protobuf/lib64/libprotobuf.a",
+      "-o",
+      "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_protobuf_batch_sweep/diagnostic/build/asio_client"
+    ]
+  },
+  "binary_sha256": {
+    "legacy_server": "c2e323ec52f453dbcc35fa619540312440befef2f2030664b9e2b0264d4fe4ce",
+    "legacy_client": "62fb6958ff5615f00d3327736ae0458a3d8d1b547542ff1ab98e167c16d03146",
+    "asio_server": "3d407d6155ee2abd6e00fb36b7e9d9735c94328824feba132403ef7acbdec90d",
+    "asio_client": "c27c7e9cc156c643b999d9a8c570aa5e9b8b024b23abd036db79361e771562cb"
+  },
+  "legacy_adaptation": "Only benchmark codec/driver adapter and appended public error enum; legacy transport/event loop unchanged. any holds stable POD pointer, no per-message allocation.",
+  "intrinsic_differences": "Transport scheduling, codec dispatch/type erasure, ring send/receive and notification paths are implementation differences under test. Startup/handshake excluded from timing. Exceptions enabled in both builds.",
+  "protobuf": {
+    "version": "libprotoc 3.21.12",
+    "library": "/home/dev/github/shm-cpp/3rd/protobuf/lib64/libprotobuf.a",
+    "library_sha256": "edbf673258328757b602cf1fc674fae84798b5b0d226d5c11d887befb7c38ec4",
+    "schema": "chain_bench_pb.Rpc: optional fixed64 sequence + bytes payload (1012B)",
+    "server_adaptation": "Snapshot source only: shared BenchmarkCodec and BenchmarkMessage replace POD codec/type; server scheduling unchanged"
+  }
+}

@@ -1,11 +1,26 @@
+#ifdef SHM_BENCH_CONTROLLED_LEGACY
+#include "controlled_legacy.hpp"
+#else
 #include <shm_ipc/async.hpp>
+#endif
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include "random_batch.hpp"
-#include "../src/async_echo_message.hpp"
+#include "controlled_message.hpp"
 
+#ifdef SHM_BENCH_CONTROLLED_LEGACY
+using bench_context = controlled::context;
+using bench_connection = controlled::connection;
+using bench_timer = controlled::timer;
+using bench_endpoint = controlled::endpoint;
+#else
+using bench_context = shm::io_context;
+using bench_connection = shm::connection;
+using bench_timer = shm::steady_timer;
+using bench_endpoint = shm::endpoint;
+#endif
 using E = shm::ErrorCode;
 static uint64_t now() noexcept
 {
@@ -48,9 +63,9 @@ struct histogram
 
 struct benchmark
 {
-    shm::connection peer;
-    shm::steady_timer watchdog;
-    AsyncEchoMessage outgoing{}, incoming{};
+    bench_connection peer;
+    bench_timer watchdog;
+    BenchmarkMessage outgoing{}, incoming{};
     acceptance_bench::RandomBatch batches;
     std::array<uint64_t, 256> timestamps{};
     histogram latency;
@@ -59,10 +74,12 @@ struct benchmark
     uint64_t seed;
     double seconds;
     bool measuring = false, sending = false, completed = false, failed = false;
-    benchmark(shm::io_context& context, unsigned high, double duration, uint64_t initial_seed) noexcept
-        : peer(context), watchdog(context), batches(1, high, initial_seed), seed(initial_seed), seconds(duration)
+    benchmark(bench_context& context, unsigned high, double duration, uint64_t initial_seed, unsigned low = 1) noexcept
+        : peer(context), watchdog(context), batches(low, high, initial_seed), seed(initial_seed), seconds(duration)
     {
-        std::memset(outgoing.payload, 42, sizeof(outgoing.payload));
+        const auto ec = initialize_message(outgoing);
+        if (ec != E::kOk)
+            fail(ec);
     }
     void fail(E ec) noexcept
     {
@@ -108,10 +125,10 @@ struct benchmark
     {
         while (sent < target)
         {
-            outgoing.sequence = sent;
+            set_sequence(outgoing, sent);
             if (measuring && sample(sent))
                 timestamps[sent % timestamps.size()] = now();
-            const auto immediate = peer.try_send_message(outgoing);
+            const auto immediate = peer.try_send_message(BenchmarkCodec{}, outgoing);
             if (immediate == E::kOk)
             {
                 ++sent;
@@ -129,11 +146,11 @@ struct benchmark
             finish_batch();
             return;
         }
-        outgoing.sequence = sent;
+        set_sequence(outgoing, sent);
         if (measuring && sample(sent))
             timestamps[sent % timestamps.size()] = now();
         sending       = true;
-        const auto ec = peer.async_send_message(outgoing, [this](E result, std::size_t) noexcept {
+        const auto ec = peer.async_send_message(BenchmarkCodec{}, outgoing, [this](E result, std::size_t) noexcept {
             sending = false;
             if (result != E::kOk)
             {
@@ -154,7 +171,7 @@ struct benchmark
     }
     void receive() noexcept
     {
-        const auto ec = peer.start_receive(incoming, [this](E result, const AsyncEchoMessage& message) noexcept -> E {
+        const auto ec = peer.start_receive(BenchmarkCodec{}, incoming, [this](E result, const BenchmarkMessage& message) noexcept -> E {
             const auto arrival = now();
             if (failed || (completed && result == E::kCancelled))
                 return E::kOk;
@@ -163,12 +180,12 @@ struct benchmark
                 fail(result);
                 return E::kOk;
             }
-            if (message.sequence != received)
+            if (get_sequence(message) != received)
             {
                 fail(E::kProtocol);
                 return E::kProtocol;
             }
-            if (sample(received) && std::memcmp(message.payload, outgoing.payload, sizeof(message.payload)))
+            if (sample(received) && !matching_payload(message, outgoing))
             {
                 fail(E::kProtocol);
                 return E::kProtocol;
@@ -213,20 +230,23 @@ struct benchmark
 
 int main(int argc, char** argv)
 {
-    if (argc != 6)
+    if (argc != 6 && argc != 7)
     {
-        std::fprintf(stderr, "usage: bench_async_echo PATH BUSY BATCH_MAX SECONDS SEED\n");
+        std::fprintf(stderr, "usage: bench_async_echo PATH BUSY BATCH_MAX SECONDS SEED [BATCH_MIN]\n");
         return 2;
     }
     const int high       = std::atoi(argv[3]);
     const double seconds = std::atof(argv[4]);
-    if (high < 1 || high > 256 || !std::isfinite(seconds) || seconds <= 0)
+    const int low = argc == 7 ? std::atoi(argv[6]) : 1;
+    if (low < 1 || low > high || high < 1 || high > 256 || !std::isfinite(seconds) || seconds <= 0)
         return 2;
-    shm::io_context context;
+    bench_context context;
     if (context.set_busy_polling(std::atoi(argv[2]) != 0) != E::kOk)
         return 2;
-    benchmark bench(context, high, seconds, std::strtoull(argv[5], nullptr, 10));
-    const auto ec = bench.peer.async_connect(shm::endpoint(argv[1]), [&](E result) noexcept {
+    benchmark bench(context, high, seconds, std::strtoull(argv[5], nullptr, 10), low);
+    if (bench.failed)
+        return 1;
+    const auto ec = bench.peer.async_connect(bench_endpoint(argv[1]), [&](E result) noexcept {
         if (result == E::kOk)
             bench.begin();
         else

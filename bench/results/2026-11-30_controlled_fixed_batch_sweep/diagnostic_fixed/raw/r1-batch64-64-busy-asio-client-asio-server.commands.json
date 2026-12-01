@@ -1,0 +1,22 @@
+{
+  "server": [
+    "taskset",
+    "-c",
+    "9",
+    "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/build/asio_server",
+    "/tmp/shm-controlled-r559ab_x/ipc.sock",
+    "1"
+  ],
+  "client": [
+    "taskset",
+    "-c",
+    "13",
+    "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_fixed_batch_sweep/diagnostic_fixed/build/asio_client",
+    "/tmp/shm-controlled-r559ab_x/ipc.sock",
+    "1",
+    "64",
+    "3.0",
+    "591816586",
+    "64"
+  ]
+}

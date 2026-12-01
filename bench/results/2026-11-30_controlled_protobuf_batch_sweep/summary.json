@@ -1,0 +1,164 @@
+{
+  "batch1-1-busy-legacy-client-legacy-server": {
+    "rpc_s": 872112.353,
+    "rpc_range": [
+      864297.3,
+      874336.373
+    ],
+    "p50_us": 1.072,
+    "p99_us": 1.792
+  },
+  "batch1-1-busy-asio-client-asio-server": {
+    "rpc_s": 901732.358,
+    "rpc_range": [
+      890707.786,
+      905131.997
+    ],
+    "p50_us": 1.024,
+    "p99_us": 1.68
+  },
+  "batch2-2-busy-legacy-client-legacy-server": {
+    "rpc_s": 1205130.473,
+    "rpc_range": [
+      1202850.07,
+      1226664.397
+    ],
+    "p50_us": 1.248,
+    "p99_us": 2.0
+  },
+  "batch2-2-busy-asio-client-asio-server": {
+    "rpc_s": 1258845.165,
+    "rpc_range": [
+      1239724.658,
+      1267605.891
+    ],
+    "p50_us": 1.216,
+    "p99_us": 1.888
+  },
+  "batch4-4-busy-legacy-client-legacy-server": {
+    "rpc_s": 1546473.917,
+    "rpc_range": [
+      1529443.114,
+      1559128.387
+    ],
+    "p50_us": 1.536,
+    "p99_us": 2.656
+  },
+  "batch4-4-busy-asio-client-asio-server": {
+    "rpc_s": 1644465.082,
+    "rpc_range": [
+      1618612.726,
+      1659421.217
+    ],
+    "p50_us": 1.504,
+    "p99_us": 2.496
+  },
+  "batch8-8-busy-legacy-client-legacy-server": {
+    "rpc_s": 2040880.275,
+    "rpc_range": [
+      2017449.553,
+      2042263.413
+    ],
+    "p50_us": 1.92,
+    "p99_us": 3.872
+  },
+  "batch8-8-busy-asio-client-asio-server": {
+    "rpc_s": 2117025.058,
+    "rpc_range": [
+      2110054.311,
+      2149328.154
+    ],
+    "p50_us": 1.888,
+    "p99_us": 3.712
+  },
+  "batch16-16-busy-legacy-client-legacy-server": {
+    "rpc_s": 2702301.599,
+    "rpc_range": [
+      2667610.137,
+      2718489.296
+    ],
+    "p50_us": 2.816,
+    "p99_us": 5.568
+  },
+  "batch16-16-busy-asio-client-asio-server": {
+    "rpc_s": 2890002.766,
+    "rpc_range": [
+      2842245.373,
+      2934910.882
+    ],
+    "p50_us": 2.688,
+    "p99_us": 5.312
+  },
+  "batch32-32-busy-legacy-client-legacy-server": {
+    "rpc_s": 3273202.725,
+    "rpc_range": [
+      3208973.112,
+      3274143.314
+    ],
+    "p50_us": 4.672,
+    "p99_us": 8.32
+  },
+  "batch32-32-busy-asio-client-asio-server": {
+    "rpc_s": 3555113.699,
+    "rpc_range": [
+      3489872.859,
+      3567764.609
+    ],
+    "p50_us": 4.288,
+    "p99_us": 7.232
+  },
+  "batch64-64-busy-legacy-client-legacy-server": {
+    "rpc_s": 3686998.105,
+    "rpc_range": [
+      3651131.335,
+      3689428.967
+    ],
+    "p50_us": 8.32,
+    "p99_us": 14.848
+  },
+  "batch64-64-busy-asio-client-asio-server": {
+    "rpc_s": 3981394.281,
+    "rpc_range": [
+      3970978.367,
+      4075888.351
+    ],
+    "p50_us": 7.552,
+    "p99_us": 13.824
+  },
+  "batch128-128-busy-legacy-client-legacy-server": {
+    "rpc_s": 3891037.229,
+    "rpc_range": [
+      3818611.645,
+      3957706.763
+    ],
+    "p50_us": 16.64,
+    "p99_us": 26.112
+  },
+  "batch128-128-busy-asio-client-asio-server": {
+    "rpc_s": 4327540.917,
+    "rpc_range": [
+      4321652.547,
+      4362115.811
+    ],
+    "p50_us": 14.464,
+    "p99_us": 23.808
+  },
+  "batch1-128-busy-legacy-client-legacy-server": {
+    "rpc_s": 3643284.766,
+    "rpc_range": [
+      3621107.904,
+      3703484.177
+    ],
+    "p50_us": 11.52,
+    "p99_us": 20.992
+  },
+  "batch1-128-busy-asio-client-asio-server": {
+    "rpc_s": 4022551.403,
+    "rpc_range": [
+      3925208.867,
+      4040564.929
+    ],
+    "p50_us": 10.496,
+    "p99_us": 18.432
+  }
+}

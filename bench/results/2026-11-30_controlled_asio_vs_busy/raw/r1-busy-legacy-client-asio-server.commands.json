@@ -1,0 +1,21 @@
+{
+  "server": [
+    "taskset",
+    "-c",
+    "9",
+    "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_asio_vs_busy/build/asio_server",
+    "/tmp/shm-controlled-5xgomp_k/ipc.sock",
+    "1"
+  ],
+  "client": [
+    "taskset",
+    "-c",
+    "13",
+    "/home/dev/github/shm-cpp/bench/results/2026-11-30_controlled_asio_vs_busy/build/legacy_client",
+    "/tmp/shm-controlled-5xgomp_k/ipc.sock",
+    "1",
+    "128",
+    "5.0",
+    "591816586"
+  ]
+}

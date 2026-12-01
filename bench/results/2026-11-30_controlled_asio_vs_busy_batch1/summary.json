@@ -1,0 +1,74 @@
+{
+  "busy-legacy-client-legacy-server": {
+    "rpc_s": 880292.499,
+    "rpc_range": [
+      874980.993,
+      898812.054
+    ],
+    "p50_us": 1.016,
+    "p99_us": 1.712
+  },
+  "busy-asio-client-asio-server": {
+    "rpc_s": 860544.731,
+    "rpc_range": [
+      840324.385,
+      872042.431
+    ],
+    "p50_us": 1.056,
+    "p99_us": 1.696
+  },
+  "busy-asio-client-legacy-server": {
+    "rpc_s": 877867.572,
+    "rpc_range": [
+      870601.681,
+      886186.317
+    ],
+    "p50_us": 1.024,
+    "p99_us": 1.712
+  },
+  "busy-legacy-client-asio-server": {
+    "rpc_s": 878217.398,
+    "rpc_range": [
+      861199.504,
+      881295.398
+    ],
+    "p50_us": 1.024,
+    "p99_us": 1.68
+  },
+  "eventfd-legacy-client-legacy-server": {
+    "rpc_s": 93522.553,
+    "rpc_range": [
+      92400.787,
+      93796.53
+    ],
+    "p50_us": 10.624,
+    "p99_us": 15.616
+  },
+  "eventfd-asio-client-asio-server": {
+    "rpc_s": 93847.231,
+    "rpc_range": [
+      93447.173,
+      93946.653
+    ],
+    "p50_us": 10.496,
+    "p99_us": 14.592
+  },
+  "eventfd-asio-client-legacy-server": {
+    "rpc_s": 92398.034,
+    "rpc_range": [
+      92022.713,
+      92678.107
+    ],
+    "p50_us": 10.752,
+    "p99_us": 15.616
+  },
+  "eventfd-legacy-client-asio-server": {
+    "rpc_s": 94402.578,
+    "rpc_range": [
+      93805.287,
+      95327.288
+    ],
+    "p50_us": 10.496,
+    "p99_us": 14.464
+  }
+}
