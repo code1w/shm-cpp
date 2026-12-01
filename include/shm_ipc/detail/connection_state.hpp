@@ -445,6 +445,96 @@ struct connection_state
         return ErrorCode::kOk;
     }
 
+    template <class Codec, class Getter>
+    ErrorCode send_frames(Codec& codec, std::size_t count, Getter get, std::size_t& committed) noexcept
+    {
+        // One stack operation pins the mapping for the entire batch and blocks
+        // overlapping sends. Its destruction follows the writer's destruction.
+        write_operation operation(*this, 0);
+        writing          = &operation;
+        auto batch       = access::start_write(channel);
+        ErrorCode result = ErrorCode::kOk;
+        std::size_t done = 0;
+        bool corrupt     = false;
+        while (done < count)
+        {
+            const auto* message = get(done);
+            if (!message)
+            {
+                result = ErrorCode::kInvalidArgument;
+                break;
+            }
+            const auto length = codec.encoded_size(*message);
+            if (length > DefaultRingChannel::kMaxWriteSize - sizeof(MsgHeader))
+            {
+                result = ErrorCode::kInvalidArgument;
+                break;
+            }
+            const auto size = static_cast<uint32_t>(sizeof(MsgHeader) + length);
+            if (batch.FreeBytes() < size)
+            {
+                result = ErrorCode::kWouldBlock;
+                break;
+            }
+            const auto pending = batch.PendingBytes();
+            const auto writes  = batch.Count();
+            const MsgHeader header{static_cast<uint32_t>(length), sequence + static_cast<uint32_t>(done)};
+            auto* direct = batch.Reserve(size);
+            if (direct)
+            {
+                std::memcpy(direct, &header, sizeof(header));
+                result = codec.encode(*message, {direct + sizeof(header), length});
+                if (result == ErrorCode::kOk)
+                    batch.CommitReserve(size);
+            }
+            else
+            {
+                // Ordinary mappings need staging only for frames crossing the
+                // ring tail. Mirrored mappings encode all frames directly.
+                result = reserve_write_buffer(length);
+                if (result == ErrorCode::kOk)
+                    result = codec.encode(*message, {write_buffer, length});
+                if (result == ErrorCode::kOk &&
+                    (batch.TryWrite(&header, sizeof(header)) != 0 ||
+                     (length && batch.TryWrite(write_buffer, static_cast<uint32_t>(length)) != 0)))
+                    result = ErrorCode::kWouldBlock;
+            }
+            if (result == ErrorCode::kOk && batch.PendingBytes() != pending + size)
+            {
+                result  = ErrorCode::kProtocol;
+                corrupt = true;
+            }
+            if (result != ErrorCode::kOk)
+            {
+                // Preserve complete earlier frames; discard only this frame.
+                batch.RewindTo(pending, writes);
+                break;
+            }
+            ++done;
+        }
+        if (done)
+        {
+            batch.Flush();
+            sequence += static_cast<uint32_t>(done);
+            committed = done;
+        }
+        else
+            batch.Cancel();
+        writing = nullptr;
+        if (done)
+        {
+            const auto notified = access::notify(channel);
+            if (notified != ErrorCode::kOk)
+            {
+                close(notified);
+                return notified;
+            }
+        }
+        if (corrupt)
+            close(result);
+        return result;
+    }
+
     ErrorCode send_frame() noexcept
     {
         const uint32_t size = static_cast<uint32_t>(sizeof(MsgHeader) + writing->size);

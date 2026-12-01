@@ -365,6 +365,46 @@ class connection
             state_->close(ec);
         return ec;
     }
+    // Synchronous, owner-thread batch send. Inputs are borrowed only for this
+    // call; codecs must not reenter connection/context management. The complete
+    // prefix is published once and committed reports its message count even if
+    // notification fails. Retry only [committed, count), never the prefix.
+    // Empty batches are successful no-ops, including on unopened connections.
+    // Encoding/input errors keep the stream usable; notification errors close it.
+    template <class T, std::enable_if_t<!std::is_pointer_v<T>, int> = 0>
+    [[nodiscard]]
+    ErrorCode try_send_messages(const T* messages, std::size_t count, std::size_t& committed) noexcept
+    {
+        return try_send_messages(pod_message_codec<T>{}, messages, count, committed);
+    }
+    template <class Codec, class T, std::enable_if_t<!std::is_pointer_v<T>, int> = 0>
+    [[nodiscard]]
+    ErrorCode try_send_messages(Codec codec, const T* messages, std::size_t count, std::size_t& committed) noexcept
+    {
+        committed = 0;
+        if (!messages && count)
+            return ErrorCode::kInvalidArgument;
+        return try_send_messages_impl<T>(
+            codec, count, [messages](std::size_t i) noexcept { return messages + i; }, committed);
+    }
+    // Pointer arrays allow a queue's separately owned PB objects to be sent
+    // without copying the objects into a contiguous array.
+    template <class T>
+    [[nodiscard]]
+    ErrorCode try_send_messages(T* const* messages, std::size_t count, std::size_t& committed) noexcept
+    {
+        return try_send_messages(pod_message_codec<std::remove_const_t<T>>{}, messages, count, committed);
+    }
+    template <class Codec, class T>
+    [[nodiscard]]
+    ErrorCode try_send_messages(Codec codec, T* const* messages, std::size_t count, std::size_t& committed) noexcept
+    {
+        committed = 0;
+        if (!messages && count)
+            return ErrorCode::kInvalidArgument;
+        return try_send_messages_impl<std::remove_const_t<T>>(
+            codec, count, [messages](std::size_t i) noexcept { return messages[i]; }, committed);
+    }
     [[nodiscard]]
     ErrorCode try_send(const_buffer input) noexcept
     {
@@ -384,6 +424,21 @@ class connection
     }
 
  private:
+    template <class T, class Codec, class Getter>
+    ErrorCode try_send_messages_impl(Codec& codec, std::size_t count, Getter get, std::size_t& committed) noexcept
+    {
+        static_assert(noexcept(codec.encoded_size(std::declval<const T&>()))&& noexcept(
+                          codec.encode(std::declval<const T&>(), mutable_buffer{})),
+                      "codec operations must be noexcept");
+        if (!count)
+            return ErrorCode::kOk;
+        if (!is_open())
+            return state_ && state_->closed ? state_->terminal : ErrorCode::kNotInitialized;
+        if (state_->writing)
+            return ErrorCode::kWouldBlock;
+        return state_->send_frames(codec, count, get, committed);
+    }
+
     template <class F, class... Args>
     static constexpr void check_handler() noexcept
     {

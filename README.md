@@ -24,7 +24,7 @@
 
 ## 异步控制面与批量数据面
 
-新增 `<shm_ipc/async.hpp>`：使用 `io_context`、`acceptor`、`connection` 和 `steady_timer`，连接、接受、定时器通过异步完成回调处理成功、失败、超时和取消。数据面通过 `start_receive` 持续订阅、连续处理消息并批量提交读游标，不再逐消息排队完成操作。连接握手真正非阻塞；POD/Protobuf codec 与传输分离，新增接口使用错误码和不抛异常的存储。
+新增 `<shm_ipc/async.hpp>`：使用 `io_context`、`acceptor`、`connection` 和 `steady_timer`，连接、接受、定时器通过异步完成回调处理成功、失败、超时和取消。数据面通过 `start_receive` 持续订阅、连续处理消息并批量提交读游标，不再逐消息排队完成操作。`try_send_messages` 支持 POD / Protobuf 数组或消息指针数组，直接编码多帧后统一发布，并返回已提交前缀长度。连接握手真正非阻塞；POD/Protobuf codec 与传输分离，新增接口使用错误码和不抛异常的存储。
 
 ```sh
 cmake -S . -B build-async -DCMAKE_BUILD_TYPE=Release

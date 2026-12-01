@@ -86,6 +86,35 @@ if (ec != shm::ErrorCode::kOk) {
 | `resume_receive()` | `ErrorCode` | 恢复持续交付，不内联调用消息回调 |
 | `stop_receive()` | 无失败返回 | 结束订阅，排队一次kCancelled通知，连接可以继续使用 |
 | `try_send` / `try_send_message` | `ErrorCode` | 同步非阻塞；返回kOk后源数据可复用 |
+| `try_send_messages(messages, count, committed)` | `ErrorCode`＋已提交消息数 | POD 数组或消息指针数组，一批只发布一次写位置 |
+| `try_send_messages(codec, messages, count, committed)` | 同上 | 自定义 codec / Protobuf，支持队列中分别持有的消息对象 |
+
+### 批量发送与队列收割
+
+IO 线程可以把收割的 PB 对象指针直接交给 `try_send_messages`，无需复制 PB 对象或逐条创建异步发送操作。下面的辅助函数保留重试位置；调用方必须检查它返回的错误码：
+
+```cpp
+template <class Proto>
+shm::ErrorCode flush_pending(shm::connection& peer, const Proto* const* messages,
+                             std::size_t count, std::size_t& next) noexcept
+{
+    if (next > count || (!messages && count))
+        return shm::ErrorCode::kInvalidArgument;
+    std::size_t committed = 0;
+    const auto ec = peer.try_send_messages(
+        shm::protobuf_message_codec<Proto>{}, messages ? messages + next : messages,
+        count - next, committed);
+    next += committed; // 即使 ec 非 kOk，已提交前缀也不能重发。
+    return ec;
+}
+```
+
+- `messages` 可为连续 `T` 数组或 `T*` / `const T*` 指针数组。数组及对象在本次同步调用期间保持有效；接口不保留对象、不转移所有权。codec 不得重入连接或 context 管理，也不得修改消息数组或连接状态。
+- 只创建一个栈上操作，快照一次环的可写空间，连续编码多帧，最后发布一次写位置、检查一次是否需要通知。镜像映射直接编码入环；普通映射跨尾时按已有单帧路径暂存后写入，分配失败返回 `kNoMemory`。
+- `committed` 每次先清零，返回时精确表示完整发布的消息前缀长度。`kOk` 表示本批全部提交；`kWouldBlock` 表示环空间不足或已有未完成发送，调用方保存 `[committed, count)`，稍后重试。读位置快照是保守的，重试会获取新快照。
+- 参数、消息长度或 codec 编码错误停止当前批次；丢弃失败帧，发布前面的完整帧，返回错误码，连接仍可使用。`kNoMemory` 同样保留前缀和可恢复连接。序号只为已提交消息递增。
+- 通知失败优先返回通知错误并关闭连接，此时 `committed` 仍可能非零。它表示已发布到共享内存，不表示已收到对端确认；这些消息不能直接作为未发送消息重试。
+- 空批次是 `kOk` 的无操作，允许空指针；不分配操作、不发布、不通知，也不要求连接已建立。第一条消息直到本批发布才对对端可见，因此调用方应限制一次收割的数量或处理时间预算。
 
 handler正常返回 `kOk` 表示消费当前消息。返回 `kWouldBlock` 表示消息尚未处理，不消费当前帧并暂停；显式resume后重新交付同一帧，因此不能先完成业务副作用再返回WouldBlock。返回其他错误会关闭连接并交付一次终止通知。
 
