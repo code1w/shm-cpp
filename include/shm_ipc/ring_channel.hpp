@@ -20,6 +20,7 @@
 #include <cerrno>
 
 #include "common.hpp"
+#include "detail/fd_exchange.hpp"
 #include "error.hpp"
 #include "ringbuf.hpp"
 
@@ -556,27 +557,32 @@ class RingChannel
     /// @brief 发送本端 fd：写环 memfd + "唤醒自身"的通知 eventfd
     ErrorCode SendLocalFds(int socket_fd, int* sys_errno, const detail::IoDeadline* deadline) const noexcept
     {
-        const ErrorCode ec = SendFd(socket_fd, write_memfd_.Get(), FdTag::kMemfd, sys_errno, deadline);
+        detail::fd_exchange exchange;
+        auto ec = exchange.send(socket_fd, write_memfd_.Get(), FdTag::kMemfd, sys_errno, deadline);
         if (ec != ErrorCode::kOk)
         {
             return ec;
         }
-        return SendFd(socket_fd, notify_read_fd_.Get(), FdTag::kEventfd, sys_errno, deadline);
+        exchange.reset();
+        return exchange.send(socket_fd, notify_read_fd_.Get(), FdTag::kEventfd, sys_errno, deadline);
     }
 
     /// @brief 接收对端 fd：读环 memfd（mmap 挂载）+ "唤醒对端"的通知 eventfd
     ErrorCode RecvPeerFds(int socket_fd, int* sys_errno, const detail::IoDeadline* deadline) noexcept
     {
-        ErrorCode ec = RecvFdExpect(socket_fd, FdTag::kMemfd, &read_memfd_, sys_errno, deadline);
+        detail::fd_exchange exchange;
+        auto ec = exchange.receive(socket_fd, FdTag::kMemfd, &read_memfd_, sys_errno, deadline);
         if (ec != ErrorCode::kOk)
         {
             return ec;
         }
-
         ec = MapPeerRing(sys_errno);
-        if (ec != ErrorCode::kOk) return ec;
-        ec = RecvFdExpect(socket_fd, FdTag::kEventfd, &notify_write_fd_, sys_errno, deadline);
-        if (ec != ErrorCode::kOk) return ec;
+        if (ec != ErrorCode::kOk)
+            return ec;
+        exchange.reset();
+        ec = exchange.receive(socket_fd, FdTag::kEventfd, &notify_write_fd_, sys_errno, deadline);
+        if (ec != ErrorCode::kOk)
+            return ec;
         return ValidateNotifyEventfd(notify_write_fd_.Get(), sys_errno);
     }
 

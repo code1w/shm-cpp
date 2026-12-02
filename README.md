@@ -110,8 +110,8 @@ shm-cpp/
   ──────────────                          ──────────────
   1. 创建 memfd (client→server ring)
   2. connect() ──────────────────────────→ accept()
-  3. send_fd(memfd) ────────────────────→ recv_fd() → mmap
-  4. recv_fd() ←──────────────────────── send_fd(memfd)  ← 创建 memfd (server→client ring)
+  3. fd_exchange.send(memfd) ────────→ fd_exchange.receive() → mmap
+  4. receive() ←─────────────────────── send(memfd)  ← 创建 memfd (server→client ring)
      ↓ mmap
   ═══════════════ 双向通道建立完成 ═══════════════════
 
@@ -161,7 +161,7 @@ shm-cpp/
 | `io_context` / `acceptor` / `connection` / `steady_timer` | `io_context.hpp` 等 | Asio 风格异步控制面：poll 驱动的就绪分发、完成队列、非阻塞握手、timerfd 定时器 |
 | `UniqueFd` | `common.hpp` | RAII 文件描述符 |
 | `MmapRegion` | `common.hpp` | RAII mmap 映射区 |
-| `send_fd` / `recv_fd` | `common.hpp` | Unix socket `SCM_RIGHTS` fd 传递 |
+| `fd_exchange` | `detail/fd_exchange.hpp` | 握手用的 256 字节 tagged `SCM_RIGHTS` 记录收发（同步/增量握手共用） |
 
 ## API 用法
 

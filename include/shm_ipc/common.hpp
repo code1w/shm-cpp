@@ -21,7 +21,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <limits>
 #include <memory>
@@ -316,13 +315,6 @@ enum class FdTag : uint32_t
     kEventfd = 0x45564644,  ///< "EVFD"：通道与独立 eventfd 传递工具
 };
 
-/** @brief 携带类型标签的文件描述符 */
-struct TaggedFd
-{
-    UniqueFd fd;  ///< 文件描述符
-    FdTag tag;    ///< 类型标签
-};
-
 // ---------------------------------------------------------------------------
 // 辅助函数
 // ---------------------------------------------------------------------------
@@ -411,78 +403,6 @@ struct IoDeadline
 
 } // namespace detail
 
-/**
- * @brief 通过 Unix socket 发送文件描述符（SCM_RIGHTS）
- * @param socket    Unix socket fd
- * @param fd        待发送的文件描述符
- * @param tag       描述 fd 类型的标签，随 iovec 一并传送
- * @param sys_errno 可选：失败时的 errno
- */
-[[nodiscard]]
-inline ErrorCode SendFd(int socket, int fd, FdTag tag, int* sys_errno = nullptr,
-                        const detail::IoDeadline* deadline = nullptr) noexcept
-{
-    if (socket < 0 || fd < 0)
-    {
-        return ErrorCode::kInvalidArgument;
-    }
-
-    std::array<char, 256> dummy{};
-    auto tag_val = static_cast<uint32_t>(tag);
-    std::memcpy(dummy.data(), &tag_val, sizeof(tag_val));
-
-    // SOCK_STREAM 允许短写：SCM_RIGHTS 随首字节一起送达，剩余 dummy
-    // 字节用不带控制消息的 send 补齐，保证接收端流对齐。
-    std::size_t sent = 0;
-    while (sent < dummy.size())
-    {
-        iovec io{dummy.data() + sent, dummy.size() - sent};
-
-        alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> ctrl{};
-        msghdr msg{};
-        msg.msg_iov    = &io;
-        msg.msg_iovlen = 1;
-
-        if (sent == 0)  // fd 只在第一条消息上携带
-        {
-            msg.msg_control    = ctrl.data();
-            msg.msg_controllen = ctrl.size();
-            auto* cmsg         = CMSG_FIRSTHDR(&msg);
-            cmsg->cmsg_level   = SOL_SOCKET;
-            cmsg->cmsg_type    = SCM_RIGHTS;
-            cmsg->cmsg_len     = CMSG_LEN(sizeof(int));
-            std::memcpy(CMSG_DATA(cmsg), &fd, sizeof(int));
-        }
-
-        ssize_t n = 0;
-        do
-        {
-            if (deadline)
-            {
-                const ErrorCode ec = deadline->Wait(socket, POLLOUT, sys_errno);
-                if (ec != ErrorCode::kOk) return ec;
-            }
-            n = ::sendmsg(socket, &msg, MSG_NOSIGNAL | (deadline ? MSG_DONTWAIT : 0));
-        } while (n < 0 && errno == EINTR);
-
-        if (n < 0 && deadline && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-        if (n < 0)
-        {
-            if (sys_errno)
-            {
-                *sys_errno = errno;
-            }
-            return ErrnoToErrorCode(errno);
-        }
-        if (n == 0)
-        {
-            return ErrorCode::kPeerClosed;
-        }
-        sent += static_cast<std::size_t>(n);
-    }
-    return ErrorCode::kOk;
-}
-
 namespace detail {
 
 /**
@@ -554,118 +474,6 @@ inline ErrorCode TakeRightsFd(const msghdr& msg, UniqueFd* owned) noexcept
 }
 
 }  // namespace detail
-
-/**
- * @brief 通过 Unix socket 接收带类型标签的文件描述符（SCM_RIGHTS）
- *
- * 控制消息解析成功后用 UniqueFd 立即接管 fd：任何后续短读/错误返回都会
- * 自动关闭已收到的 fd，不会泄漏。
- *
- * @param socket    Unix socket fd
- * @param out       成功时写入 TaggedFd
- * @param sys_errno 可选：失败时的 errno
- */
-[[nodiscard]]
-inline ErrorCode RecvFd(int socket, TaggedFd* out, int* sys_errno = nullptr,
-                        const detail::IoDeadline* deadline = nullptr) noexcept
-{
-    if (socket < 0 || !out)
-    {
-        return ErrorCode::kInvalidArgument;
-    }
-
-    std::array<char, 256> data{};
-    alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> ctrl{};
-
-    UniqueFd owned;
-    bool have_cmsg  = false;
-    std::size_t got = 0;
-
-    // SOCK_STREAM 可能短读。必须收满整条固定长度载荷，否则残留的
-    // dummy 字节会被下一次 RecvFd 当成数据部分读取，导致后续消息的
-    // SCM_RIGHTS 丢失/标签错位。SCM_RIGHTS 随首字节到达，只解析一次。
-    while (got < data.size())
-    {
-        iovec io{data.data() + got, data.size() - got};
-
-        msghdr msg{};
-        msg.msg_iov    = &io;
-        msg.msg_iovlen = 1;
-        if (!have_cmsg)
-        {
-            msg.msg_control    = ctrl.data();
-            msg.msg_controllen = ctrl.size();
-        }
-
-        ssize_t n = 0;
-        do
-        {
-            if (deadline)
-            {
-                const ErrorCode ec = deadline->Wait(socket, POLLIN, sys_errno);
-                if (ec != ErrorCode::kOk) return ec;
-            }
-            n = ::recvmsg(socket, &msg, MSG_CMSG_CLOEXEC | (deadline ? MSG_DONTWAIT : MSG_WAITALL));
-        } while (n < 0 && errno == EINTR);
-
-        if (n < 0 && deadline && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-        if (n < 0)
-        {
-            return ErrnoFailure(errno, sys_errno);
-        }
-        if (n == 0)
-        {
-            return ErrorCode::kPeerClosed;
-        }
-
-        if (!have_cmsg)
-        {
-            const ErrorCode pec = detail::TakeRightsFd(msg, &owned);
-            if (pec != ErrorCode::kOk)
-            {
-                return pec;
-            }
-            have_cmsg = true;
-        }
-        got += static_cast<std::size_t>(n);
-    }
-
-    uint32_t tag_val = 0;
-    std::memcpy(&tag_val, data.data(), sizeof(tag_val));
-    *out = TaggedFd{std::move(owned), static_cast<FdTag>(tag_val)};
-    return ErrorCode::kOk;
-}
-
-/**
- * @brief 接收文件描述符并校验类型标签
- * @param socket    Unix socket fd
- * @param expected  期望的 FdTag 类型
- * @param out       成功时写入 UniqueFd
- * @param sys_errno 可选：失败时的 errno
- */
-[[nodiscard]]
-inline ErrorCode RecvFdExpect(int socket, FdTag expected, UniqueFd* out, int* sys_errno = nullptr,
-                              const detail::IoDeadline* deadline = nullptr) noexcept
-{
-    if (!out)
-    {
-        return ErrorCode::kInvalidArgument;
-    }
-
-    TaggedFd tagged{};
-    const ErrorCode ec = RecvFd(socket, &tagged, sys_errno, deadline);
-    if (ec != ErrorCode::kOk)
-    {
-        return ec;
-    }
-    if (tagged.tag != expected)
-    {
-        return ErrorCode::kProtocol;  // tagged.fd 由 RAII 关闭
-    }
-
-    *out = std::move(tagged.fd);
-    return ErrorCode::kOk;
-}
 
 /**
  * @brief 创建用于跨进程通知的非阻塞 eventfd

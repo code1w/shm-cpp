@@ -3,8 +3,12 @@
 #include "../common.hpp"
 
 namespace shm::detail {
-// Same 256-byte tagged SCM_RIGHTS records as the RingChannel handshake, but every
+// The single implementation of the 256-byte tagged SCM_RIGHTS record used by the
+// handshake: [tag u32][252 zero bytes], the fd rides on the first byte. Every
 // syscall is nonblocking and partial progress survives a readiness suspension.
+// With a deadline, kWouldBlock turns into a poll wait, so the synchronous
+// RingChannel handshake and the incremental Asio handshake share one wire
+// protocol and one parser.
 class fd_exchange
 {
  public:
@@ -14,69 +18,39 @@ class fd_exchange
         received_.Reset();
         data_.fill(0);
     }
-    ErrorCode send(int socket, int fd, FdTag tag) noexcept
+    [[nodiscard]]
+    ErrorCode send(int socket, int fd, FdTag tag, int* sys_errno = nullptr,
+                   const IoDeadline* deadline = nullptr) noexcept
     {
         const auto value = static_cast<uint32_t>(tag);
         std::memcpy(data_.data(), &value, sizeof(value));
         while (offset_ < data_.size())
         {
-            iovec io{data_.data() + offset_, data_.size() - offset_};
-            alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> control{};
-            msghdr msg{};
-            msg.msg_iov    = &io;
-            msg.msg_iovlen = 1;
-            if (!offset_)
-            {
-                msg.msg_control    = control.data();
-                msg.msg_controllen = control.size();
-                auto* c            = CMSG_FIRSTHDR(&msg);
-                c->cmsg_level      = SOL_SOCKET;
-                c->cmsg_type       = SCM_RIGHTS;
-                c->cmsg_len        = CMSG_LEN(sizeof(int));
-                std::memcpy(CMSG_DATA(c), &fd, sizeof(fd));
-            }
-            const auto n = ::sendmsg(socket, &msg, MSG_DONTWAIT | MSG_NOSIGNAL);
-            if (n < 0 && errno == EINTR)
+            const auto ec = send_once(socket, fd, sys_errno);
+            if (ec == ErrorCode::kOk)
                 continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-                return ErrorCode::kWouldBlock;
-            if (n <= 0)
-                return n ? ErrnoToErrorCode(errno) : ErrorCode::kPeerClosed;
-            offset_ += static_cast<std::size_t>(n);
+            if (ec != ErrorCode::kWouldBlock)
+                return ec;
+            const auto waited = deadline ? deadline->Wait(socket, POLLOUT, sys_errno) : ErrorCode::kWouldBlock;
+            if (waited != ErrorCode::kOk)
+                return waited;
         }
         return ErrorCode::kOk;
     }
-    ErrorCode receive(int socket, FdTag expected, UniqueFd* out) noexcept
+    [[nodiscard]]
+    ErrorCode receive(int socket, FdTag expected, UniqueFd* out, int* sys_errno = nullptr,
+                      const IoDeadline* deadline = nullptr) noexcept
     {
         while (offset_ < data_.size())
         {
-            iovec io{data_.data() + offset_, data_.size() - offset_};
-            // Always receive ancillary data, including later fragments, so a
-            // malicious second SCM_RIGHTS cannot be discarded and leak an fd.
-            alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> control{};
-            msghdr msg{};
-            msg.msg_iov        = &io;
-            msg.msg_iovlen     = 1;
-            msg.msg_control    = control.data();
-            msg.msg_controllen = control.size();
-            const auto n       = ::recvmsg(socket, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
-            if (n < 0 && errno == EINTR)
+            const auto ec = receive_once(socket, sys_errno);
+            if (ec == ErrorCode::kOk)
                 continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-                return ErrorCode::kWouldBlock;
-            if (n <= 0)
-                return n ? ErrnoToErrorCode(errno) : ErrorCode::kPeerClosed;
-            if (!offset_ || CMSG_FIRSTHDR(&msg) || (msg.msg_flags & MSG_CTRUNC))
-            {
-                UniqueFd next;
-                const auto ec = TakeRightsFd(msg, &next);
-                if (ec != ErrorCode::kOk)
-                    return ec;
-                if (offset_)
-                    return ErrorCode::kProtocol;
-                received_ = std::move(next);
-            }
-            offset_ += static_cast<std::size_t>(n);
+            if (ec != ErrorCode::kWouldBlock)
+                return ec;
+            const auto waited = deadline ? deadline->Wait(socket, POLLIN, sys_errno) : ErrorCode::kWouldBlock;
+            if (waited != ErrorCode::kOk)
+                return waited;
         }
         uint32_t tag;
         std::memcpy(&tag, data_.data(), sizeof(tag));
@@ -87,6 +61,69 @@ class fd_exchange
     }
 
  private:
+    // SCM_RIGHTS rides on the first byte; the remaining bytes are plain sends.
+    ErrorCode send_once(int socket, int fd, int* sys_errno) noexcept
+    {
+        iovec io{data_.data() + offset_, data_.size() - offset_};
+        alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> control{};
+        msghdr msg{};
+        msg.msg_iov    = &io;
+        msg.msg_iovlen = 1;
+        if (!offset_)
+        {
+            msg.msg_control    = control.data();
+            msg.msg_controllen = control.size();
+            auto* c            = CMSG_FIRSTHDR(&msg);
+            c->cmsg_level      = SOL_SOCKET;
+            c->cmsg_type       = SCM_RIGHTS;
+            c->cmsg_len        = CMSG_LEN(sizeof(int));
+            std::memcpy(CMSG_DATA(c), &fd, sizeof(fd));
+        }
+        ssize_t n;
+        do
+        {
+            n = ::sendmsg(socket, &msg, MSG_DONTWAIT | MSG_NOSIGNAL);
+        } while (n < 0 && errno == EINTR);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return ErrorCode::kWouldBlock;
+        if (n <= 0)
+            return n ? ErrnoFailure(errno, sys_errno) : ErrorCode::kPeerClosed;
+        offset_ += static_cast<std::size_t>(n);
+        return ErrorCode::kOk;
+    }
+    // Ancillary data is accepted on every fragment, so a malicious second
+    // SCM_RIGHTS is closed by TakeRightsFd instead of leaking.
+    ErrorCode receive_once(int socket, int* sys_errno) noexcept
+    {
+        iovec io{data_.data() + offset_, data_.size() - offset_};
+        alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> control{};
+        msghdr msg{};
+        msg.msg_iov        = &io;
+        msg.msg_iovlen     = 1;
+        msg.msg_control    = control.data();
+        msg.msg_controllen = control.size();
+        ssize_t n;
+        do
+        {
+            n = ::recvmsg(socket, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+        } while (n < 0 && errno == EINTR);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return ErrorCode::kWouldBlock;
+        if (n <= 0)
+            return n ? ErrnoFailure(errno, sys_errno) : ErrorCode::kPeerClosed;
+        if (!offset_ || CMSG_FIRSTHDR(&msg) || (msg.msg_flags & MSG_CTRUNC))
+        {
+            UniqueFd next;
+            const auto ec = TakeRightsFd(msg, &next);
+            if (ec != ErrorCode::kOk)
+                return ec;
+            if (offset_)
+                return ErrorCode::kProtocol;
+            received_ = std::move(next);
+        }
+        offset_ += static_cast<std::size_t>(n);
+        return ErrorCode::kOk;
+    }
     std::array<char, 256> data_{};
     std::size_t offset_ = 0;
     UniqueFd received_;

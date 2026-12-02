@@ -406,7 +406,7 @@ static void wrong_ring_size()
     shm::UniqueFd raw, memfd;
     CHECK(shm::ConnectUnixSocket(name.value, &raw) == E::kOk);
     CHECK(shm::CreateMemfd("bad-ring", 1024, &memfd) == E::kOk);
-    CHECK(shm::SendFd(raw.Get(), memfd.Get(), shm::FdTag::kMemfd) == E::kOk);
+    CHECK(shm::detail::fd_exchange{}.send(raw.Get(), memfd.Get(), shm::FdTag::kMemfd) == E::kOk);
     CHECK(context.run() == E::kOk && failed);
     CHECK(listener.close() == E::kOk);
 }

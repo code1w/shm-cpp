@@ -450,22 +450,22 @@ RingChannel 内部结构
 ```
       Client                         Server
         │                              │
-        │  1. SendFd(memfd_c2s)       │
-        │ ─────────────────────────→  │  RecvFdExpect(kMemfd)
+        │  1. send(memfd_c2s)          │
+        │ ─────────────────────────→  │  receive(kMemfd)   
         │                              │  fstat 校验尺寸 → mmap → read_region_
-        │  2. SendFd(efd_client)      │
-        │ ─────────────────────────→  │  RecvFdExpect(kEventfd)
+        │  2. send(efd_client)         │
+        │ ─────────────────────────→  │  receive(kEventfd) 
         │                              │  → notify_write_efd_
         │                              │
         │                              │  创建 memfd_s2c, mmap
         │                              │  创建 efd_server
         │                              │
-        │  3. RecvFdExpect(kMemfd)    │
-        │ ←─────────────────────────  │  SendFd(memfd_s2c)
+        │  3. receive(kMemfd)       │
+        │ ←─────────────────────────  │  send(memfd_s2c)   
         │  fstat 校验 → mmap          │
         │                              │
-        │  4. RecvFdExpect(kEventfd)  │
-        │ ←─────────────────────────  │  SendFd(efd_server)
+        │  4. receive(kEventfd)   │
+        │ ←─────────────────────────  │  send(efd_server)  
         │  → notify_write_efd_        │
         │                              │
      握手完成，双向通道建立              握手完成
@@ -553,58 +553,44 @@ fd 表:                              fd 表:
      物理内存页（两个进程共享）
 ```
 
-### 6.2 SendFd 实现
+### 6.2 fd_exchange：唯一的 SCM_RIGHTS 记录收发实现
 
-```cpp
-// common.hpp
-[[nodiscard]]
-inline ErrorCode SendFd(int socket, int fd, FdTag tag, int *sys_errno = nullptr) noexcept
-{
-    // iovec 载荷：256 字节，前 4 字节为 FdTag
-    std::array<char, 256> dummy{};
-    uint32_t tag_val = static_cast<uint32_t>(tag);
-    std::memcpy(dummy.data(), &tag_val, sizeof(tag_val));
+`detail/fd_exchange.hpp` 是握手记录的唯一实现，同步握手（`RingChannel::CreateRingChannel`）和增量握手（Asio 风格 `connection_state::progress_handshake`）共用同一条线上协议和同一份解析代码：
 
-    // SOCK_STREAM 允许短写：SCM_RIGHTS 只随第一条 sendmsg 携带，
-    // 剩余载荷用不带控制消息的 sendmsg 循环补齐，保证对端流对齐
-    std::size_t sent = 0;
-    while (sent < dummy.size())
-    {
-        iovec io{dummy.data() + sent, dummy.size() - sent};
-        msghdr msg{};  msg.msg_iov = &io;  msg.msg_iovlen = 1;
-        if (sent == 0)  // 仅首条消息携带 fd
-        {
-            /* 填充 cmsg: SOL_SOCKET / SCM_RIGHTS / CMSG_LEN(sizeof(int)) */
-        }
-        ssize_t n;
-        do { n = ::sendmsg(socket, &msg, MSG_NOSIGNAL); } while (n < 0 && errno == EINTR);
-        if (n < 0)  return ErrnoToErrorCode(errno);
-        if (n == 0) return ErrorCode::kPeerClosed;
-        sent += n;
-    }
-    return ErrorCode::kOk;
-}
+```
+一条记录 = 256 字节：[tag u32][252 字节 0]，SCM_RIGHTS 只随第 1 个字节送达
 ```
 
-`MSG_NOSIGNAL` 使对端已关闭时返回 `EPIPE` 而不是向本进程投递 `SIGPIPE`。
+```cpp
+// detail/fd_exchange.hpp
+class fd_exchange {
+ public:
+    void reset() noexcept;                       // 两条记录之间复位
+    // 非阻塞 sendmsg；kWouldBlock 时：有 deadline 则 poll 等待后重试，无则直接返回
+    ErrorCode send(int socket, int fd, FdTag tag, int* sys_errno = nullptr,
+                   const IoDeadline* deadline = nullptr) noexcept;
+    // 非阻塞 recvmsg，读满 256 字节后校验 tag
+    ErrorCode receive(int socket, FdTag expected, UniqueFd* out, int* sys_errno = nullptr,
+                      const IoDeadline* deadline = nullptr) noexcept;
+};
+```
 
-### 6.3 RecvFd：短读、截断与多 fd
+`send` 只在首片附加控制消息，`SOCK_STREAM` 短写时剩余字节用普通 `sendmsg` 补齐，保证对端流对齐；`MSG_NOSIGNAL` 使对端已关闭时返回 `EPIPE` 而不是 `SIGPIPE`。`receive` 在每一片上都携带控制缓冲，首片调用 `detail::TakeRightsFd` 解析 fd 并立即交给 `UniqueFd` 接管，后续片若再出现 `SCM_RIGHTS` 或 `MSG_CTRUNC` 则关闭多余 fd 并返回 `kProtocol`。短读时循环读满 256 字节，未收满前返回 `kWouldBlock`，不会把半条记录交给调用方。
 
-`RecvFd` 需要防御几类协议问题，失败时已接收的 fd 由 `UniqueFd` 自动关闭，不会泄漏：
+失败时已接收的 fd 由 `UniqueFd` 自动关闭，不会泄漏：
 
 | 情形                               | 处理                                                           |
 | ---------------------------------- | -------------------------------------------------------------- |
-| `SOCK_STREAM` 短读               | 循环读满 256 字节载荷；`SCM_RIGHTS` 随首字节到达，只解析一次 |
-| 控制消息被截断（`MSG_CTRUNC`）   | `kProtocol`                                                  |
+| `SOCK_STREAM` 短读 / 短写        | 循环补齐；`SCM_RIGHTS` 随首字节到达，只解析一次                |
+| 控制消息被截断（`MSG_CTRUNC`）   | `kProtocol`，关闭已收到的全部 fd                              |
 | 缺少 `SCM_RIGHTS` / 控制消息过短 | `kProtocol`                                                  |
 | 一条消息携带多个 fd                | 关闭全部 fd，返回 `kMultipleFds`                             |
 | 对端关闭                           | `kPeerClosed`                                                |
-
-不做短读处理的话，残留的 dummy 字节会被下一次 `RecvFd` 当作数据读走，后续消息的 `SCM_RIGHTS` 丢失或标签错位。
+| 等待超限                           | `kTimeout`，errno 出参 `ETIMEDOUT`                            |
 
 ### 6.4 FdTag 类型安全校验
 
-每次 fd 传递都附带一个 `FdTag` 标签，接收方通过 `RecvFdExpect` 校验：
+每次 fd 传递都附带一个 `FdTag` 标签，接收方在 `fd_exchange::receive` 读满记录后校验：
 
 ```cpp
 enum class FdTag : uint32_t
@@ -614,7 +600,7 @@ enum class FdTag : uint32_t
 };
 ```
 
-这防止握手时序错乱——如果客户端和服务端的发送/接收顺序不一致，`RecvFdExpect` 会立即返回 `kProtocol`（并关闭收到的 fd），而不是静默地把 eventfd 当作 memfd 使用（这会导致难以排查的内存损坏）。
+这防止握手时序错乱——如果客户端和服务端的发送/接收顺序不一致，`receive` 会立即返回 `kProtocol`（并关闭收到的 fd），而不是静默地把 eventfd 当作 memfd 使用（这会导致难以排查的内存损坏）。
 
 标签来自对端，不能证明 fd 的真实类型。通道握手还会检查通知 fd 的
 `O_NONBLOCK` 标志，并通过 `/proc/self/fd/<fd>` 校验内核类型为
@@ -903,7 +889,7 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 | `include/shm_ipc/detail/fd_exchange.hpp` | 非阻塞的 256 字节 tagged `SCM_RIGHTS` 记录收发 |
 | `include/shm_ipc/detail/channel_access.hpp` | `connection_state` 访问 `RingChannel` 内部字段的桥接 |
 | `include/shm_ipc/error.hpp` | `ErrorCode` 统一错误码、`ErrnoToErrorCode` errno 归类 |
-| `include/shm_ipc/common.hpp` | `UniqueFd`, `MmapRegion`（含 `MapMirrored`）, `CreateMemfd`, `SendFd`/`RecvFd`, `CreateEventfd`, Unix socket 辅助 |
+| `include/shm_ipc/common.hpp` | `UniqueFd`, `MmapRegion`（含 `MapMirrored`）, `CreateMemfd`, `CreateEventfd`, `detail::TakeRightsFd`/`IoDeadline`, Unix socket 辅助 |
 | `include/shm_ipc/ringbuf.hpp` | `RingBuf<Cap>` — 无锁 SPSC 字节环、`BatchWriter`、`reader_wait` 按需通知 |
 | `include/shm_ipc/ring_channel.hpp` | `RingChannel<Cap>` — 双向通道封装，fd 握手协议，`ChannelBatchWriter`，`PrepareWait` |
 | `include/shm_ipc/message_header.hpp` | `MsgHeader`、`TypeTag<T>`、`SHM_IPC_REGISTER_POD` |
