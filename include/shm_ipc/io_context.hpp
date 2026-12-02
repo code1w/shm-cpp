@@ -65,12 +65,6 @@ class io_context
             ready_head_ = op->next;
             op->destroy(*this, op);
         }
-        while (chunks_)
-        {
-            auto* chunk = chunks_;
-            chunks_     = chunk->next;
-            delete chunk;
-        }
     }
 
     executor get_executor() noexcept;
@@ -165,7 +159,7 @@ class io_context
             if (busy_ && !dispatched && retry != detail::probe_status::ready && ++spins < control_interval_)
                 continue;
             spins = 0;
-            // Probes may change fd interests or unregister slots.
+            // Probes may change fd interests or unregister watches.
             ec = reactor_.snapshot(wake_fd_.Get());
             if (ec != ErrorCode::kOk)
                 return ec;
@@ -238,26 +232,10 @@ class io_context
     {
         static_assert(std::is_nothrow_constructible_v<T, Args&&...>, "operation storage must be noexcept");
         static_assert(std::is_nothrow_destructible_v<T>, "operation destruction must be noexcept");
-        if constexpr (sizeof(T) <= slot_size && alignof(T) <= alignof(std::max_align_t))
-        {
-            auto* storage = acquire_slot();
-            if (!storage)
-                return nullptr;
-            auto* op    = new (storage->storage) T(std::forward<Args>(args)...);
-            op->destroy = [](io_context& context, detail::async_operation* p) noexcept {
-                auto* object = static_cast<T*>(p);
-                object->~T();
-                context.release_slot(reinterpret_cast<slot*>(object));
-            };
-            return op;
-        }
-        else
-        {
-            auto* op = new (std::nothrow) T(std::forward<Args>(args)...);
-            if (op)
-                op->destroy = [](io_context&, detail::async_operation* p) noexcept { delete static_cast<T*>(p); };
-            return op;
-        }
+        auto* op = new (std::nothrow) T(std::forward<Args>(args)...);
+        if (op)
+            op->destroy = [](io_context&, detail::async_operation* p) noexcept { delete static_cast<T*>(p); };
+        return op;
     }
     void begin_operation() noexcept { ++owner_work_; }
     void complete(detail::async_operation* op, ErrorCode ec) noexcept
@@ -278,41 +256,6 @@ class io_context
     void unwatch(detail::reactor_watch& w) noexcept { reactor_.detach(w); }
 
  private:
-    static constexpr std::size_t slot_size = 256;
-    struct alignas(std::max_align_t) slot
-    {
-        unsigned char storage[slot_size];
-        slot* next;
-    };
-    struct chunk
-    {
-        chunk* next = nullptr;
-        slot slots[64];
-    };
-    slot* acquire_slot() noexcept
-    {
-        if (!free_)
-        {
-            auto* next = new (std::nothrow) chunk;
-            if (!next)
-                return nullptr;
-            next->next = chunks_;
-            chunks_    = next;
-            for (auto& s : next->slots)
-            {
-                s.next = free_;
-                free_  = &s;
-            }
-        }
-        auto* s = free_;
-        free_   = s->next;
-        return s;
-    }
-    void release_slot(slot* s) noexcept
-    {
-        s->next = free_;
-        free_   = s;
-    }
     void append_unlocked(detail::async_operation* op) noexcept
     {
         op->next = nullptr;
@@ -387,8 +330,6 @@ class io_context
     detail::async_operation* ready_tail_ = nullptr;
     detail::async_operation* local_head_ = nullptr;
     detail::async_operation* local_tail_ = nullptr;
-    chunk* chunks_                       = nullptr;
-    slot* free_                          = nullptr;
     bool busy_                           = false;
     uint32_t control_interval_           = 256;
 };
