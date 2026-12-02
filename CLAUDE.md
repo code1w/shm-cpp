@@ -14,7 +14,7 @@ cmake .. -DCMAKE_BUILD_TYPE=Release
 make -j$(nproc)
 ```
 
-Produces: `async_echo_server`, `async_echo_client`, `bench_async_server`, `bench_async_echo`, `bench_decoded_server`, `bench_shm`, `bench_socket`, `bench_batch`, `bench_codec`, and the `test_*` targets listed below (plus `test_proto_codec`, `test_proto_wrap`, `test_async_protobuf`, `test_batched_send_protobuf` when protobuf is found under `3rd/protobuf`). `./build.sh --test` configures, builds and runs the whole suite.
+Produces: `async_echo_server`, `async_echo_client`, `bench_async_server`, `bench_async_echo`, `bench_decoded_server`, `bench_shm`, `bench_socket`, `bench_batch`, `bench_codec`, and the `test_*` targets listed below (plus `test_async_protobuf`, `test_batched_send_protobuf` when protobuf is found under `3rd/protobuf`). `./build.sh --test` configures, builds and runs the whole suite.
 
 ## Run Tests
 
@@ -39,7 +39,7 @@ No test framework — tests use `assert()` and print `=== TEST PASSED ===` on su
 ./build/bench_shm      # 裸 ring ping-pong（fork + socketpair，busy-poll）
 ./build/bench_socket   # unix socket echo ping-pong (baseline)
 ./build/bench_batch    # batch write throughput
-./build/bench_codec    # Send / SendPod / FrameReader per-frame cost
+./build/bench_codec    # Encode / Decode / Send vs raw TryWrite per-frame cost
 
 # Asio 风格 1KiB 随机 batch（两个终端，各自绑核）：
 ./build/bench_async_server /tmp/shm-bench.socket 1          # 第二参数 1 = busy 轮询
@@ -67,10 +67,6 @@ include/shm_ipc/
   ring_channel.hpp    — Bidirectional channel: two RingBufs + memfd creation + fd exchange handshake + eventfd notify
   codec.hpp           — Frame layer: [MsgHeader 8B][payload] encode/decode, Send/SendFrame helpers, SHM_IPC_REGISTER_POD
   frame_reader.hpp    — FrameReader: zero-copy stateful stream frame extractor (Peek + CommitRead)
-  codec_interface.hpp — ICodec abstract interface (type-erased encode/decode/send/recv)
-  pod_codec.hpp       — PodCodec<T>: POD messages, payload = [tag u32][T bytes], tag verified on receive
-  proto_codec.hpp     — ProtoCodec<T>: protobuf messages, payload = [type_name_len u16][type_name][pb bytes]
-  messages.hpp        — Application-layer POD message definitions (Heartbeat, ClientMsg)
 src/
   async_echo_server.cpp / async_echo_client.cpp — Asio 风格 echo 示例（bench_async_server / bench_decoded_server 由同一服务端源码构建）
 ```
@@ -96,7 +92,7 @@ Namespace: `shm` (headers live in `include/shm_ipc/`). Default ring capacity: 8M
 
 ## Dependencies
 
-Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). Optional: protobuf (under `3rd/protobuf`) enables `proto_codec.hpp` targets and `protobuf_message_codec<T>`.
+Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). Optional: protobuf (under `3rd/protobuf`) enables `protobuf_message_codec<T>` targets.
 
 ## Key Design Decisions
 

@@ -11,7 +11,7 @@
  * 5. 多帧连续回绕 —— 连续多帧其中部分跨越环尾
  * 6. 参数化 tail 偏移 —— 遍历所有关键 tail 值（1, 2, 4, 7, 帧/2, 帧-1 等）
  * 7. Codec 层回绕 —— Encode 写入环 → 跨环尾 → ReadExact → Decode 正确
- * 8. SendPod / PodReader 跨进程回绕 —— fork + RingChannel + 小环模拟
+ * 8. Codec Encode → 写入环 → 跨环尾 → ReadExact → Decode（小环模拟）
  *
  * 使用小容量环（4096 字节）以低成本覆盖各种回绕位置。
  * 无测试框架，abort() 失败，打印 "=== TEST PASSED ===" 成功。
@@ -19,8 +19,6 @@
 
 #include <shm_ipc/ringbuf.hpp>
 #include <shm_ipc/codec.hpp>
-#include <shm_ipc/pod_codec.hpp>
-#include <shm_ipc/messages.hpp>
 
 #include <cstdint>
 #include <cstdio>
@@ -513,7 +511,8 @@ void TestCodecWrap()
 {
     std::printf("--- Test 9: Codec Encode/Decode through ring wrap ---\n");
 
-    constexpr uint32_t frame_size = shm::kMsgHeaderSize + shm::kTagSize + sizeof(Heartbeat);
+    constexpr uint32_t payload_size = 16;
+    constexpr uint32_t frame_size   = shm::kMsgHeaderSize + payload_size;
 
     // 遍历多种 tail
     const std::vector<uint32_t> tails = {1, 2, 4, 7, 8, frame_size / 2, frame_size - 1, frame_size, frame_size + 1};
@@ -527,15 +526,14 @@ void TestCodecWrap()
         void* shm = AllocShm();
         AdvanceRing(shm, kSmallCap - tail);
 
-        // Encode
-        Heartbeat hb{};
-        hb.client_id = 42;
-        hb.seq       = static_cast<int32_t>(tail);
-        hb.timestamp = 9999;
+        // Encode：payload 带上 tail 标记，便于校验内容
+        char payload[payload_size];
+        std::memset(payload, 'X', sizeof(payload));
+        std::memcpy(payload, &tail, sizeof(tail));
 
         char enc[frame_size];
         const uint32_t seq_in = tail * 100;
-        if (shm::PodCodec<Heartbeat>::EncodeTo(hb, enc, frame_size, seq_in) != frame_size)
+        if (shm::Encode(payload, sizeof(payload), enc, frame_size, seq_in) != frame_size)
         {
             std::fprintf(stderr, "FAIL: Encode tail=%u\n", tail);
             std::abort();
@@ -557,7 +555,6 @@ void TestCodecWrap()
         }
 
         // Decode
-        Heartbeat out{};
         uint32_t seq_out         = 0;
         const void* dec_payload  = nullptr;
         uint32_t dec_payload_len = 0;
@@ -566,25 +563,17 @@ void TestCodecWrap()
             std::fprintf(stderr, "FAIL: Decode tail=%u\n", tail);
             std::abort();
         }
-        // payload = [tag u32][Heartbeat bytes], 跳过 tag
-        const void* pod_data   = static_cast<const char*>(dec_payload) + shm::kTagSize;
-        const uint32_t pod_len = dec_payload_len - shm::kTagSize;
-        if (!shm::PodCodec<Heartbeat>::DecodeFrom(pod_data, pod_len, &out))
+        if (dec_payload_len != payload_size || std::memcmp(dec_payload, payload, payload_size) != 0 ||
+            seq_out != seq_in)
         {
-            std::fprintf(stderr, "FAIL: Decode tail=%u\n", tail);
-            std::abort();
-        }
-        if (out.client_id != 42 || out.seq != static_cast<int32_t>(tail) || out.timestamp != 9999 || seq_out != seq_in)
-        {
-            std::fprintf(stderr,
-                         "FAIL: field mismatch tail=%u "
-                         "(client_id=%d seq=%d ts=%ld msg_seq=%u)\n",
-                         tail, out.client_id, out.seq, static_cast<long>(out.timestamp), seq_out);
+            std::fprintf(stderr, "FAIL: field mismatch tail=%u (len=%u msg_seq=%u)\n", tail, dec_payload_len,
+                         seq_out);
             std::abort();
         }
 
         std::free(shm);
     }
+
 
     ++g_pass_count;
     std::printf("  PASS: %d tail offsets\n", static_cast<int>(tails.size()));

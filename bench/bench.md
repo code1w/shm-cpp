@@ -8,7 +8,7 @@
 | --- | --- |
 | `bench_shm` / `bench_socket` | 裸传输层 ping-pong：`fork()` + `socketpair()`。SHM 侧零拷贝读（`peek_read`/`commit_read`）+ busy-poll，无 eventfd；socket 侧为 Unix socket echo。输出 RTT 与吞吐 |
 | `bench_batch` | 单向写入：逐条写入 vs 批量写入，见 [bench_batch.md](bench_batch.md) |
-| `bench_codec` | `Send` / `SendPod` + `FrameReader` 的逐帧编解码开销 |
+| `bench_codec` | `Encode` / `Decode` 内存往返，`Send` + `FrameReader` 跨进程 vs 裸 `TryWrite` 的逐帧开销 |
 | `bench_async_server` / `bench_async_echo` | Asio 风格接口 1KiB 随机 batch echo：双方持久订阅 + 批量提交，客户端输出 JSON（`rpc_s`、`p50_ns`、`p99_ns`、`batch_mean`） |
 | `bench_decoded_server` | 与 `bench_async_server` 同源，服务端先解码为 POD 再回复（`SHM_ECHO_DECODE_REPLY`），用于评估 codec 开销 |
 

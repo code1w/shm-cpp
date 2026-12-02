@@ -94,7 +94,7 @@ shm-cpp/
 │   ├── message_codec.hpp     # pod_message_codec<T> / protobuf_message_codec<T>
 │   ├── ring_channel.hpp      # 双向环形缓冲区通道 + fd 握手 + eventfd 通知
 │   ├── ringbuf.hpp           # 字节环形缓冲区（变长消息，模板化容量）
-│   ├── codec.hpp / frame_reader.hpp / pod_codec.hpp / proto_codec.hpp   # 帧层
+│   ├── codec.hpp / frame_reader.hpp / message_header.hpp   # 帧层
 │   └── common.hpp            # RAII 封装 (UniqueFd, MmapRegion) 和 fd 传递工具
 ├── src/                      # async_echo_server / async_echo_client
 ├── bench/                    # 基准程序与归档结果

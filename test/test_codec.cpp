@@ -4,27 +4,24 @@
  *
  * 测试内容：
  * 1. 通用 Encode/Decode 往返
- * 2. EncodePod/DecodePod 便利层
- * 3. SendPod + FrameReader 跨进程完整流程
  * 4. 逐字节写入字节流，FrameReader 在所有字节到达后解码
  * 5. 变长消息 Send + FrameReader 跨进程
- * 6. 类型标签校验 + Decode 长度溢出防护（回归）
+ * 6. Decode 长度溢出防护（回归）
  * 7. 超大 payload Send 拒绝且不损坏字节流（回归）
  * 8. FrameReader 大帧零拷贝不受回退缓冲区限制（回归）
  * 9. 镜像映射下跨环尾大帧单段零拷贝（MaxBufSize 不参与）
  * 10. SendFrameBatch 回滚同时恢复 Count（回归）
  * 11. 非法帧头长度返回 -3 协议错误而非永久等待（回归）
- * 12. PodCodec 毒帧立即丢弃并自动跳过（回归）
  * 13. 单帧在任意字节边界切成两段到达，接收方正确拆包（穷尽切分）
  * 14. 多帧字节流被随机大小块切分到达，接收方按序还原全部帧
  * 15. SendFrame 回调抛异常不得发布半截帧（回归）
+ * 16. 握手拒绝 Capacity 不一致的对端
  *
  * 使用 fork + socketpair，与 bench_shm.cpp 相同的进程隔离方式。
  */
 
 #include <shm_ipc/codec.hpp>
-#include <shm_ipc/messages.hpp>
-#include <shm_ipc/pod_codec.hpp>
+#include <shm_ipc/frame_reader.hpp>
 #include <shm_ipc/ring_channel.hpp>
 
 #include <cstdint>
@@ -60,56 +57,7 @@ Ch CreateChannelOrAbort(int fd, shm::ChannelRole role)
 
 constexpr uint32_t kMagicPayloadLen = 2048;
 constexpr char kFillByte            = 'X';
-constexpr int32_t kSeq              = 42;
-constexpr int32_t kTick             = 7;
-constexpr int64_t kTimestamp        = 1234567890;
 constexpr uint32_t kMsgSeq          = 99;
-
-/// 构造一个已知内容的 ClientMsg
-ClientMsg MakeTestMsg()
-{
-    ClientMsg msg{};
-    msg.seq         = kSeq;
-    msg.tick        = kTick;
-    msg.timestamp   = kTimestamp;
-    msg.payload_len = kMagicPayloadLen;
-    std::memset(msg.payload, kFillByte, kMagicPayloadLen);
-    return msg;
-}
-
-/// 校验解码出的 ClientMsg 内容完全一致
-void VerifyMsg(const ClientMsg& msg)
-{
-    if (msg.seq != kSeq)
-    {
-        std::fprintf(stderr, "FAIL: seq\n");
-        std::abort();
-    }
-    if (msg.tick != kTick)
-    {
-        std::fprintf(stderr, "FAIL: tick\n");
-        std::abort();
-    }
-    if (msg.timestamp != kTimestamp)
-    {
-        std::fprintf(stderr, "FAIL: timestamp\n");
-        std::abort();
-    }
-    if (msg.payload_len != kMagicPayloadLen)
-    {
-        std::fprintf(stderr, "FAIL: payload_len\n");
-        std::abort();
-    }
-    for (uint32_t i = 0; i < kMagicPayloadLen; ++i)
-    {
-        if (msg.payload[i] != kFillByte)
-        {
-            std::fprintf(stderr, "FAIL: payload[%u]\n", i);
-            std::abort();
-        }
-    }
-    std::printf("  PASS: all fields match\n");
-}
 
 // =========================================================================
 // 测试 1：通用 Encode/Decode 往返
@@ -166,136 +114,6 @@ void TestEncodeDecode()
 }
 
 // =========================================================================
-// 测试 2：EncodePod/DecodePod 往返
-// =========================================================================
-
-void TestEncodePodDecodePod()
-{
-    std::printf("--- Test 2: EncodePod/DecodePod round-trip ---\n");
-
-    Heartbeat hb{};
-    hb.client_id = 10;
-    hb.seq       = 77;
-    hb.timestamp = 555;
-
-    constexpr uint32_t frame_size = shm::kMsgHeaderSize + shm::kTagSize + sizeof(Heartbeat);
-    char buf[frame_size];
-
-    const uint32_t send_seq = 12345;
-    if (shm::PodCodec<Heartbeat>::EncodeTo(hb, buf, frame_size, send_seq) != frame_size)
-    {
-        std::fprintf(stderr, "FAIL: EncodePod\n");
-        std::abort();
-    }
-
-    // Decode 帧头
-    const void* payload  = nullptr;
-    uint32_t payload_len = 0;
-    uint32_t recv_seq    = 0;
-    if (!shm::Decode(buf, frame_size, &payload, &payload_len, &recv_seq))
-    {
-        std::fprintf(stderr, "FAIL: Decode\n");
-        std::abort();
-    }
-
-    // payload = [tag u32][Heartbeat bytes], 跳过 tag
-    if (payload_len < shm::kTagSize)
-    {
-        std::fprintf(stderr, "FAIL: payload too small\n");
-        std::abort();
-    }
-    const void* pod_data   = static_cast<const char*>(payload) + shm::kTagSize;
-    const uint32_t pod_len = payload_len - shm::kTagSize;
-
-    // DecodePod
-    Heartbeat out{};
-    if (!shm::PodCodec<Heartbeat>::DecodeFrom(pod_data, pod_len, &out))
-    {
-        std::fprintf(stderr, "FAIL: DecodePod\n");
-        std::abort();
-    }
-
-    if (recv_seq != send_seq || out.client_id != 10 || out.seq != 77 || out.timestamp != 555)
-    {
-        std::fprintf(stderr, "FAIL: field mismatch\n");
-        std::abort();
-    }
-
-    std::printf("  PASS: EncodePod/DecodePod round-trip correct (seq=%u)\n", recv_seq);
-}
-
-// =========================================================================
-// 测试 3：SendPod + FrameReader 跨进程
-// =========================================================================
-
-void RunSenderBasic(int socket_fd)
-{
-    auto ch = CreateChannelOrAbort<Channel>(socket_fd, shm::ChannelRole::kServer);
-
-    const ClientMsg msg = MakeTestMsg();
-    if (shm::PodCodec<ClientMsg>::Send(ch, msg, kMsgSeq) != 0)
-    {
-        std::fprintf(stderr, "FAIL: Send\n");
-        std::abort();
-    }
-
-    std::printf("sender(basic): sent 1 ClientMsg via Send\n");
-
-    char ack = 0;
-    ::read(socket_fd, &ack, 1);
-    ::close(socket_fd);
-    std::_Exit(0);
-}
-
-void RunReceiverBasic(int socket_fd)
-{
-    auto ch       = CreateChannelOrAbort<Channel>(socket_fd, shm::ChannelRole::kClient);
-    const int efd = ch.NotifyReadFd();
-
-    shm::FrameReader<> reader;
-
-    std::printf("receiver(basic): polling for frame...\n");
-
-    pollfd pfd{};
-    pfd.fd     = efd;
-    pfd.events = POLLIN;
-    if (::poll(&pfd, 1, 5000) <= 0)
-    {
-        std::fprintf(stderr, "FAIL: poll timeout\n");
-        std::abort();
-    }
-    Channel::DrainNotify(efd);
-
-    uint32_t tag         = 0;
-    const void* payload  = nullptr;
-    uint32_t payload_len = 0;
-    if (reader.TryRecv(ch, &payload, &payload_len) != 0)
-    {
-        std::fprintf(stderr, "FAIL: TryRecv\n");
-        std::abort();
-    }
-
-    // payload = [tag u32][ClientMsg bytes]
-    std::memcpy(&tag, payload, shm::kTagSize);
-    const void* pod_data   = static_cast<const char*>(payload) + shm::kTagSize;
-    const uint32_t pod_len = payload_len - shm::kTagSize;
-
-    ClientMsg out{};
-    if (!shm::PodCodec<ClientMsg>::DecodeFrom(pod_data, pod_len, &out))
-    {
-        std::fprintf(stderr, "FAIL: DecodePod\n");
-        std::abort();
-    }
-
-    std::printf("receiver(basic): decoded successfully\n");
-    VerifyMsg(out);
-
-    char ack = 1;
-    ::write(socket_fd, &ack, 1);
-    ::close(socket_fd);
-}
-
-// =========================================================================
 // 测试 4：逐字节写入字节流，FrameReader 在所有字节到达后成功解码
 // =========================================================================
 
@@ -303,13 +121,13 @@ void RunSenderByteByByte(int socket_fd)
 {
     auto ch = CreateChannelOrAbort<Channel>(socket_fd, shm::ChannelRole::kServer);
 
-    const ClientMsg msg = MakeTestMsg();
-
-    constexpr uint32_t frame_size = shm::kMsgHeaderSize + shm::kTagSize + sizeof(ClientMsg);
+    constexpr uint32_t frame_size = shm::kMsgHeaderSize + kMagicPayloadLen;
+    char payload[kMagicPayloadLen];
+    std::memset(payload, kFillByte, sizeof(payload));
     char frame[frame_size];
-    if (shm::PodCodec<ClientMsg>::EncodeTo(msg, frame, frame_size, kMsgSeq) != frame_size)
+    if (shm::Encode(payload, sizeof(payload), frame, frame_size, kMsgSeq) != frame_size)
     {
-        std::fprintf(stderr, "FAIL: EncodePod\n");
+        std::fprintf(stderr, "FAIL: Encode\n");
         std::abort();
     }
 
@@ -343,7 +161,7 @@ void RunReceiverByteByByte(int socket_fd)
     int wakeups  = 0;
     bool decoded = false;
 
-    constexpr uint32_t frame_size = shm::kMsgHeaderSize + shm::kTagSize + sizeof(ClientMsg);
+    constexpr uint32_t frame_size = shm::kMsgHeaderSize + kMagicPayloadLen;
     std::printf("receiver(byte-by-byte): expecting frame_size=%u, polling...\n", frame_size);
 
     const void* payload  = nullptr;
@@ -369,19 +187,22 @@ void RunReceiverByteByByte(int socket_fd)
         }
     }
 
-    // payload = [tag u32][ClientMsg bytes]
-    const void* pod_data   = static_cast<const char*>(payload) + shm::kTagSize;
-    const uint32_t pod_len = payload_len - shm::kTagSize;
-
-    ClientMsg out{};
-    if (!shm::PodCodec<ClientMsg>::DecodeFrom(pod_data, pod_len, &out))
+    if (payload_len != kMagicPayloadLen)
     {
-        std::fprintf(stderr, "FAIL: DecodePod\n");
+        std::fprintf(stderr, "FAIL: payload_len=%u\n", payload_len);
         std::abort();
+    }
+    const auto* bytes = static_cast<const char*>(payload);
+    for (uint32_t i = 0; i < payload_len; ++i)
+    {
+        if (bytes[i] != kFillByte)
+        {
+            std::fprintf(stderr, "FAIL: payload[%u]=%d\n", i, bytes[i]);
+            std::abort();
+        }
     }
 
     std::printf("receiver(byte-by-byte): decoded after %d wakeups\n", wakeups);
-    VerifyMsg(out);
 
     char ack = 1;
     ::write(socket_fd, &ack, 1);
@@ -470,59 +291,12 @@ void RunReceiverVar(int socket_fd)
 }
 
 // =========================================================================
-// 测试 6（回归）：类型标签校验 + Decode 长度溢出防护
+// 测试 6（回归）：Decode 长度溢出防护
 // =========================================================================
 
-void TestTagValidation()
+void TestDecodeOverflowGuard()
 {
-    std::printf("--- Test 6: type tag validation + Decode overflow guard ---\n");
-
-    // 编码一条 ClientMsg 帧
-    const ClientMsg msg       = MakeTestMsg();
-    constexpr uint32_t kFrame = shm::kMsgHeaderSize + shm::kTagSize + sizeof(ClientMsg);
-    char buf[kFrame];
-    if (shm::PodCodec<ClientMsg>::EncodeTo(msg, buf, kFrame, kMsgSeq) != kFrame)
-    {
-        std::fprintf(stderr, "FAIL: EncodeTo\n");
-        std::abort();
-    }
-
-    const void* payload  = nullptr;
-    uint32_t payload_len = 0;
-    if (!shm::Decode(buf, kFrame, &payload, &payload_len, nullptr))
-    {
-        std::fprintf(stderr, "FAIL: Decode\n");
-        std::abort();
-    }
-
-    shm::PodCodec<ClientMsg> good_codec;
-    shm::PodCodec<Heartbeat> bad_codec;
-    const void* data  = nullptr;
-    uint32_t data_len = 0;
-
-    // 类型匹配：必须通过
-    if (!good_codec.DecodePayload(payload, payload_len, &data, &data_len) || data_len != sizeof(ClientMsg))
-    {
-        std::fprintf(stderr, "FAIL: matching tag wrongly rejected\n");
-        std::abort();
-    }
-
-    // 类型不匹配（Heartbeat 解析 ClientMsg 帧）：必须拒绝
-    if (bad_codec.DecodePayload(payload, payload_len, &data, &data_len))
-    {
-        std::fprintf(stderr, "FAIL: tag mismatch not detected (DecodePayload)\n");
-        std::abort();
-    }
-    if (bad_codec.Decode(buf, kFrame, &data, &data_len, nullptr))
-    {
-        std::fprintf(stderr, "FAIL: tag mismatch not detected (Decode)\n");
-        std::abort();
-    }
-    if (!good_codec.Decode(buf, kFrame, &data, &data_len, nullptr))
-    {
-        std::fprintf(stderr, "FAIL: matching frame wrongly rejected (Decode)\n");
-        std::abort();
-    }
+    std::printf("--- Test 6: Decode overflow guard ---\n");
 
     // 长度溢出：hdr.len = 0xFFFFFFFF 时 kMsgHeaderSize + len 回绕，
     // 必须被拒绝而不是返回巨大 payload_len
@@ -531,13 +305,15 @@ void TestTagValidation()
     hdr.len = 0xFFFFFFFFu;
     hdr.seq = 0;
     std::memcpy(evil, &hdr, sizeof(hdr));
+    const void* payload  = nullptr;
+    uint32_t payload_len = 0;
     if (shm::Decode(evil, sizeof(evil), &payload, &payload_len, nullptr))
     {
         std::fprintf(stderr, "FAIL: overflow length not rejected\n");
         std::abort();
     }
 
-    std::printf("  PASS: tag validated, overflow rejected\n");
+    std::printf("  PASS: overflow rejected\n");
 }
 
 // =========================================================================
@@ -557,8 +333,8 @@ void RunSenderOversized(int socket_fd)
     }
 
     // 紧接着发送一条合法消息，检验字节流未被破坏
-    const ClientMsg msg = MakeTestMsg();
-    if (shm::PodCodec<ClientMsg>::Send(ch, msg, kMsgSeq) != 0)
+    const std::vector<char> body(kMagicPayloadLen, kFillByte);
+    if (shm::Send(ch, body.data(), static_cast<uint32_t>(body.size()), kMsgSeq) != 0)
     {
         std::fprintf(stderr, "FAIL: Send after oversized rejection\n");
         std::abort();
@@ -587,17 +363,23 @@ void RunReceiverOversized(int socket_fd)
     }
     Channel::DrainNotify(efd);
 
-    shm::PodCodec<ClientMsg> codec;
-    ClientMsg out{};
-    if (codec.Recv(ch, &out) != 0)
+    shm::FrameReader<> reader;
+    const void* payload  = nullptr;
+    uint32_t payload_len = 0;
+    if (reader.TryRecv(ch, &payload, &payload_len) != 0)
     {
         std::fprintf(stderr, "FAIL: stream corrupted by rejected oversized send\n");
         std::abort();
     }
-    VerifyMsg(out);
+    const std::vector<char> expected(kMagicPayloadLen, kFillByte);
+    if (payload_len != kMagicPayloadLen || std::memcmp(payload, expected.data(), payload_len) != 0)
+    {
+        std::fprintf(stderr, "FAIL: frame content mismatch after oversized rejection\n");
+        std::abort();
+    }
 
     // 不应有任何残留帧（被拒绝的帧不能有半个 header 留在环里）
-    if (codec.Recv(ch, &out) == 0)
+    if (reader.TryRecv(ch, &payload, &payload_len) == 0)
     {
         std::fprintf(stderr, "FAIL: phantom frame from rejected send\n");
         std::abort();
@@ -1011,79 +793,6 @@ void RunReceiverBadLen(int socket_fd)
     }
 
     std::printf("  PASS: impossible frame length rejected with -3\n");
-
-    char ack = 1;
-    ::write(socket_fd, &ack, 1);
-    ::close(socket_fd);
-}
-
-// =========================================================================
-// 测试 12（回归）：PodCodec 毒帧立即丢弃并自动跳过，同批好帧正常送达
-// =========================================================================
-
-void RunSenderMixedTypes(int socket_fd)
-{
-    auto ch = CreateChannelOrAbort<Channel>(socket_fd, shm::ChannelRole::kServer);
-
-    // 先写一条 Heartbeat 帧（对接收方 PodCodec<ClientMsg> 而言 tag 不匹配），
-    // 再写一条正常 ClientMsg 帧，同一批 Flush + 一次通知
-    Heartbeat hb{};
-    hb.client_id = 1;
-    hb.seq       = 1;
-    hb.timestamp = 1;
-    if (shm::PodCodec<Heartbeat>::Send(ch, hb, 1) != 0)
-    {
-        std::fprintf(stderr, "FAIL: Send Heartbeat\n");
-        std::abort();
-    }
-    const ClientMsg msg = MakeTestMsg();
-    if (shm::PodCodec<ClientMsg>::Send(ch, msg, kMsgSeq) != 0)
-    {
-        std::fprintf(stderr, "FAIL: Send ClientMsg\n");
-        std::abort();
-    }
-
-    char ack = 0;
-    ::read(socket_fd, &ack, 1);
-    ::close(socket_fd);
-    std::_Exit(0);
-}
-
-void RunReceiverMixedTypes(int socket_fd)
-{
-    auto ch       = CreateChannelOrAbort<Channel>(socket_fd, shm::ChannelRole::kClient);
-    const int efd = ch.NotifyReadFd();
-
-    pollfd pfd{};
-    pfd.fd     = efd;
-    pfd.events = POLLIN;
-    if (::poll(&pfd, 1, 5000) <= 0)
-    {
-        std::fprintf(stderr, "FAIL: poll timeout\n");
-        std::abort();
-    }
-    Channel::DrainNotify(efd);
-
-    shm::PodCodec<ClientMsg> codec;
-    ClientMsg out{};
-
-    // 毒帧（Heartbeat tag）应被立即丢弃并自动跳过，
-    // 一次 Recv 直接拿到后面的 ClientMsg，无需等待新的通知
-    if (codec.Recv(ch, &out) != 0)
-    {
-        std::fprintf(stderr, "FAIL: poison frame not skipped\n");
-        std::abort();
-    }
-    VerifyMsg(out);
-
-    // 两帧都已消费，环应为空
-    if (codec.Recv(ch, &out) == 0 || ch.Readable() != 0)
-    {
-        std::fprintf(stderr, "FAIL: ring not fully drained\n");
-        std::abort();
-    }
-
-    std::printf("  PASS: poison frame discarded eagerly, good frame delivered\n");
 
     char ack = 1;
     ::write(socket_fd, &ack, 1);
@@ -1557,15 +1266,10 @@ int main()
     // 纯内存测试
     TestEncodeDecode();
     std::printf("\n");
-    TestEncodePodDecodePod();
-    std::printf("\n");
-    TestTagValidation();
+    TestDecodeOverflowGuard();
     std::printf("\n");
 
     // fork 测试
-    RunForkTest("Test 3: SendPod + FrameReader", RunSenderBasic, RunReceiverBasic);
-    std::printf("\n");
-
     RunForkTest("Test 4: byte-by-byte stream decode", RunSenderByteByByte, RunReceiverByteByByte);
     std::printf("\n");
 
@@ -1588,9 +1292,6 @@ int main()
     std::printf("\n");
 
     RunForkTest("Test 11: impossible frame length rejected (-3)", RunSenderBadLen, RunReceiverBadLen);
-    std::printf("\n");
-
-    RunForkTest("Test 12: poison frame eagerly skipped", RunSenderMixedTypes, RunReceiverMixedTypes);
     std::printf("\n");
 
     RunForkTest("Test 13: exhaustive two-chunk split reassembly", RunSenderSplit, RunReceiverSplit);

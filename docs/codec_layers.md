@@ -7,16 +7,16 @@
 ```
 ┌─────────────────────────────────────────────────────┐
 │  应用层                                              │
-│  ClientMsg / Heartbeat / protobuf Message            │
+│  应用 POD 结构体 / protobuf Message                  │
 └──────────────────────┬──────────────────────────────┘
-                       │ 用户调用 PodCodec<T> 或 ProtoCodec<T>
+                       │ connection / Send 使用 pod_message_codec<T> / protobuf_message_codec<T>
                        ▼
 ┌─────────────────────────────────────────────────────┐
-│  类型编解码层（pod_codec.hpp / proto_codec.hpp）      │
+│  类型编解码层（message_codec.hpp）                    │
 │  职责：序列化具体类型，写入类型标识 + 数据体           │
 │  产出：payload 字节流                                │
 └──────────────────────┬──────────────────────────────┘
-                       │ 调用 SendFrame / EncodeFrame
+                       │ 调用 EncodeFrame / Send / connection::try_send_message
                        ▼
 ┌─────────────────────────────────────────────────────┐
 │  帧层（codec.hpp / frame_reader.hpp）                │
@@ -73,17 +73,14 @@
 **写入侧 API**（codec.hpp）：
 
 ```cpp
-// 缓冲区编码：写 MsgHeader，返回 payload 指针供上层填充
-char *EncodeFrame(buf, buf_size, payload_len, seq);
+// 缓冲区编码：写 MsgHeader + 单块 payload，返回帧长（0 = 失败）
+uint32_t Encode(payload, payload_len, buf, buf_size, seq);
 
-// Ring 发送：写 MsgHeader + 回调写 payload，自动 Flush
-int SendFrame(ch, payload_len, seq, write_payload_fn);
-
-// 批量发送：同上但不 Flush（多帧攒批后统一发布）
-int SendFrameBatch(batch, payload_len, seq, write_payload_fn);
+// Ring 发送：写 [MsgHeader][payload]，自动 Flush + NotifyPeer；返回 0 成功，-1 写不下
+int Send(ch, payload, payload_len, seq);
 ```
 
-上层只需告诉帧层 "payload 多长、seq 多少"，然后在回调里写自己的 payload。MsgHeader 的构造完全由帧层负责。
+上层只需告诉帧层 payload 指针、长度和 seq。MsgHeader 的构造完全由帧层负责。
 
 **读取侧**（frame_reader.hpp）：
 
@@ -98,11 +95,11 @@ FrameReader 通过 `Peek` 窥探 ring 中的数据，解析 MsgHeader 确定帧�
 
 ---
 
-### 类型编解码层：pod_codec.hpp / proto_codec.hpp
+### 类型编解码层：message_codec.hpp
 
-**职责**：将具体类型序列化为 payload 字节、从 payload 反序列化回结构体。定义 payload 的内部格式。
+**职责**：将具体类型序列化为 payload 字节、从 payload 反序列化回对象。定义 payload 的内部格式。codec 是一个编译期概念（`encoded_size` / `encode` / `decode` 三个 noexcept 成员），`connection` 的 `start_receive` / `try_send_message(s)` / `async_send_message` 以模板参数接收任意满足该概念的 codec，没有虚调用。
 
-#### PodCodec\<T\>
+#### pod_message_codec\<T\>
 
 适用于 `trivially_copyable` 的 POD 结构体。
 
@@ -115,124 +112,66 @@ payload 格式：
 └──────────┴──────────────────┘
 ```
 
-- `tag` 是编译期通过 `SHM_IPC_REGISTER_POD(Type, value)` 注册的 4 字节类型标识
-- 编码 = memcpy，解码 = memcpy，零开销
+- `tag` 由 `SHM_IPC_REGISTER_POD(Type, value)`（`message_header.hpp`）在编译期绑定到 `TypeTag<T>`，接收时校验，不匹配返回 `kProtocol`
+- 编码 = memcpy，解码 = memcpy；`decode` 写入调用方传入的 `T&`，跨回调复用同一个对象，无逐消息堆分配
 
-核心方法：
+#### protobuf_message_codec\<T\>
 
-```cpp
-// 编码到缓冲区：调用 EncodeFrame 写帧头，自己写 [tag][T]
-static uint32_t EncodeTo(obj, buf, buf_size, seq);
-
-// 发送到 ring：调用 SendFrame，回调写 [tag][T]
-static int Send(ch, obj, seq);
-
-// 反序列化：校验大小后 memcpy
-static bool DecodeFrom(payload, payload_len, out);
-```
-
-#### ProtoCodec\<T\>
-
-适用于 protobuf Message 类型。
+适用于 protobuf Message 类型，需要 `3rd/protobuf`。
 
 payload 格式：
 
 ```
-┌──────────────────┬────────────────┬───────────────┐
-│ name_len (2B)    │ type_name (NB) │ pb_data (NB)  │
-│ u16              │ 如 "pkg.Msg"   │ protobuf 编码  │
-└──────────────────┴────────────────┴───────────────┘
+┌──────────────────────────┐
+│ pb_data (NB)             │
+│ SerializeToArray 直写     │
+└──────────────────────────┘
 ```
 
-- `type_name` 来自 `Message::GetTypeName()`，支持接收端按名称分发
-- `pb_data` 由 `SerializeToArray` 生成
+- 类型由 `connection` 的编译期 codec 参数绑定，不再写 `type_name` 前缀
+- `encode` 直接序列化到 ring 预留空间（`Reserve`），解析由应用处理借用视图并检查返回值；protobuf 内部的分配策略不由传输层接管
 
-核心方法：
-
-```cpp
-// 编码到缓冲区：调用 EncodeFrame 写帧头，自己写 [name_len][name][pb]
-static uint32_t EncodeTo(msg, buf, buf_size, seq);
-
-// 发送到 ring：调用 SendFrame，回调写 payload
-// pb_data 优先直写 ring（Reserve 零拷贝），跨环尾回退到临时缓冲区
-static int Send(ch, msg, seq);
-
-// 从 payload 跳过 type_name 前缀，返回 pb_data 指针
-bool DecodePayload(payload, payload_len, &data, &data_len);
-
-// 反序列化：ParseFromArray
-static bool DecodeFrom(payload, payload_len, out);
-```
-
-**这层不知道什么**：MsgHeader 的格式、ring buffer 的容量和回绕机制。
+**这层不知道什么**：MsgHeader 的格式、ring buffer 的容量和回绕机制；也不得调用连接管理或收发方法。
 
 ---
 
 ## 数据流示例
 
-### 写入路径（以 ProtoCodec 发送 protobuf 为例）
+### 写入路径（connection::try_send_message 以 pod_message_codec 为例）
 
 ```
-ProtoCodec<T>::Send(ch, msg, seq)
+connection::try_send_message(codec, msg)
   │
-  ├─ 计算 payload_len = 2 + type_name.size() + pb_size
+  ├─ length = codec.encoded_size(msg) = 4 + sizeof(T)
+  ├─ connection_state::send_frames(count = 1)
   │
-  └─ SendFrame(ch, payload_len, seq, lambda)     ← 帧层
-       │
-       ├─ 检查 ring 可写空间 ≥ 8 + payload_len
-       ├─ StartBatch()
-       ├─ TryWrite(MsgHeader)                    ← 帧层写帧头
-       │
-       └─ lambda(batch)                          ← 回调，类型层写 payload
-            ├─ TryWrite(name_len)
-            ├─ TryWrite(type_name)
-            └─ SerializeToBatch(batch, msg)
-                 ├─ Reserve(pb_len)              ← 传输层：尝试直写指针
-                 │   ├─ 成功 → SerializeToArray 直写 ring（零拷贝）
-                 │   └─ 失败（跨环尾）→ 序列化到临时缓冲区 → TryWrite
-                 └─ CommitReserve / TryWrite     ← 传输层
-       │
-       └─ Flush() + NotifyPeer()                 ← 传输层
+  └─ ChannelBatchWriter                       ← 传输层
+       ├─ FreeBytes() 检查 ≥ 8 + length
+       ├─ Reserve(8 + length)                 ← 优先拿到 ring 内直写指针
+       │    ├─ 成功 → memcpy(MsgHeader) + codec.encode 直写 ring → CommitReserve
+       │    └─ 失败（普通映射跨环尾）→ 编码到 write_buffer → TryWrite × 2
+       └─ Flush() + NotifyPeer()              ← 传输层
 ```
 
-### 读取路径
+### 读取路径（connection::start_receive）
 
 ```
-ProtoCodec<T>::Recv(ch, out)
+io_context::run → reactor_.probe() → connection_state::drain_stream()
   │
-  └─ FrameReader::TryRecv(ch, &payload, &payload_len)  ← 帧层
-       │
-       ├─ Peek(seg1, seg2)                              ← 传输层
-       ├─ 解析 MsgHeader，确定帧长
-       ├─ 不跨环尾 → 零拷贝返回 ring 内部指针
-       │  跨环尾 → 拷贝到内部缓冲区
-       └─ 返回 payload 指针 + 长度
-  │
-  ├─ DecodePayload(payload) → 跳过 [name_len][name]，得到 pb_data
-  └─ ParseFromArray(pb_data) → T
+  ├─ Peek(seg1, seg2)                         ← 传输层：整段连续快照，镜像映射下永远单段
+  ├─ 内联解析 MsgHeader，校验 len，切片为 message_view
+  ├─ subscription->deliver(view)              ← 直接投递给用户 handler（不排 completion）
+  │    └─ typed 版本：codec.decode(view.bytes, output) → handler(ec, output)
+  ├─ 处理完快照内全部完整帧（默认每轮 ≤ 256 条）
+  └─ CommitRead(已消费字节数)                  ← 一次发布读游标
 ```
 
-## ICodec 接口
-
-`codec_interface.hpp` 定义了类型无关的虚接口 `ICodec`，使调用方不需要知道具体是 PodCodec 还是 ProtoCodec；Asio 风格 `connection` 则通过 `pod_message_codec<T>` / `protobuf_message_codec<T>` 的编译期 codec 概念实现同样的解耦：
-
-```cpp
-class ICodec {
-    virtual uint32_t Encode(msg, buf, size, seq) = 0;     // 编码到缓冲区
-    virtual bool Decode(buf, len, &payload, &len, &seq);   // 从缓冲区解码
-    virtual bool DecodePayload(payload, len, &data, &len); // 跳过类型前缀
-    virtual int Send(ch, msg, seq) = 0;                    // 发送到 ring
-    virtual int Recv(ch, out) = 0;                         // 从 ring 接收
-    virtual void Commit(ch) = 0;                           // 提交上一帧读取
-    virtual string TypeName() const = 0;                   // 类型标识
-};
-```
+裸通道使用者走 `codec.hpp::Send` + `frame_reader.hpp::FrameReader::TryRecv`：FrameReader 通过 `Peek` 窥探 ring，解析 MsgHeader 确定帧长，不跨环尾时直接返回 ring 内部指针（零拷贝），跨环尾时拷贝到内部缓冲区。
 
 ## 文件与层次对应
 
 | 层次 | 文件 | 核心概念 |
 |------|------|----------|
 | 传输层 | `ringbuf.hpp`, `ring_channel.hpp` | RingBuf, BatchWriter, RingChannel, Peek/CommitRead |
-| 帧层 | `codec.hpp`, `frame_reader.hpp` | MsgHeader, EncodeFrame, SendFrame, FrameReader |
-| 类型编解码层 | `pod_codec.hpp`, `proto_codec.hpp` | PodCodec, ProtoCodec, TypeTag, type_name |
-| 接口抽象 | `codec_interface.hpp` | ICodec |
+| 帧层 | `codec.hpp`, `frame_reader.hpp`, `message_header.hpp` | MsgHeader, Encode/Decode, Send, FrameReader, TypeTag |
+| 类型编解码层 | `message_codec.hpp` | pod_message_codec, protobuf_message_codec |

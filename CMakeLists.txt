@@ -21,7 +21,7 @@ target_include_directories(shm_ipc INTERFACE include/)
 find_package(Threads REQUIRED)
 target_link_libraries(shm_ipc INTERFACE Threads::Threads)
 
-# --- 传输层基准（RingChannel / PodCodec 直接读写） ---
+# --- 传输层基准（RingChannel / 帧层直接读写） ---
 add_executable(bench_socket bench/bench_socket.cpp)
 target_link_libraries(bench_socket PRIVATE shm_ipc)
 
@@ -65,20 +65,6 @@ find_package(Protobuf QUIET)
 
 if(Protobuf_FOUND)
     message(STATUS "Protobuf found: ${Protobuf_VERSION}")
-
-    add_library(shm_proto proto/shm_messages.pb.cc)
-    target_include_directories(shm_proto PUBLIC
-        ${CMAKE_SOURCE_DIR}/proto
-        ${Protobuf_INCLUDE_DIRS})
-    target_link_libraries(shm_proto PUBLIC protobuf::libprotobuf)
-
-    add_executable(test_proto_codec test/test_proto_codec.cpp)
-    target_link_libraries(test_proto_codec PRIVATE shm_ipc shm_proto)
-    target_compile_options(test_proto_codec PRIVATE -UNDEBUG)
-
-    add_executable(test_proto_wrap test/test_proto_wrap.cpp)
-    target_link_libraries(test_proto_wrap PRIVATE shm_ipc shm_proto)
-    target_compile_options(test_proto_wrap PRIVATE -UNDEBUG)
 
     # chain_bench.proto：异步接口的 protobuf 测试与基准共用
     set(CHAIN_PROTO_CC ${CMAKE_CURRENT_BINARY_DIR}/chain_bench.pb.cc)

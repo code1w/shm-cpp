@@ -651,9 +651,8 @@ len = payload 字节数（不含 MsgHeader）
 
 | codec              | payload 布局                                              |
 | ------------------ | --------------------------------------------------------- |
-| `PodCodec<T>` / `pod_message_codec<T>`  | `[tag u32][T bytes]`，接收时校验 tag                    |
-| `ProtoCodec<T>`  | `[type_name_len u16][type_name][pb bytes]`              |
-| `protobuf_message_codec<T>` | `[pb bytes]`，类型由编译期绑定，Asio 风格接口使用       |
+| `pod_message_codec<T>` | `[tag u32][T bytes]`，接收时校验 tag |
+| `protobuf_message_codec<T>` | `[pb bytes]`，类型由编译期绑定（需要 protobuf） |
 
 POD 类型通过 `SHM_IPC_REGISTER_POD` 宏与 4 字节标签绑定：
 
@@ -910,10 +909,6 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 | `include/shm_ipc/message_header.hpp` | `MsgHeader`、`TypeTag<T>`、`SHM_IPC_REGISTER_POD` |
 | `include/shm_ipc/codec.hpp` | `Encode`/`Decode`, `Send`/`SendFrame`/`SendFrameBatch` |
 | `include/shm_ipc/frame_reader.hpp` | `FrameReader` — 零拷贝流式帧提取（Peek + CommitRead） |
-| `include/shm_ipc/pod_codec.hpp` | `PodCodec<T>` — POD 消息 codec，payload = `[tag u32][T bytes]` |
-| `include/shm_ipc/proto_codec.hpp` | `ProtoCodec<T>` — protobuf 消息 codec（需要 protobuf） |
-| `include/shm_ipc/codec_interface.hpp` | `ICodec` — 类型擦除的 encode/decode/send/recv 接口 |
-| `include/shm_ipc/messages.hpp` | `Heartbeat`, `ClientMsg` 应用层 POD 消息定义 |
 | `src/async_echo_server.cpp` | Asio 风格 echo 服务端（`bench_async_server` / `bench_decoded_server` 同源） |
 | `src/async_echo_client.cpp` | Asio 风格 echo 客户端 |
 | `bench/bench_shm.cpp` | fork + socketpair 裸 ring 回声延迟基准 |
