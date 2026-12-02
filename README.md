@@ -9,18 +9,16 @@
 - **无需命名共享内存文件** — 通过 `memfd_create` 创建匿名共享内存，无需应用创建 `/dev/shm` 文件或自行挂载 tmpfs；内核使用 shmem/tmpfs 后备机制
 - **fd 传递** — 利用 Unix domain socket 的 `SCM_RIGHTS` 在进程间交换 memfd 文件描述符
 - **双向通信** — 每个连接包含两个独立环形缓冲区，分别用于收发
-- **多客户端** — 服务端支持同时处理多个客户端（默认最多 16 个），每个客户端拥有独立的缓冲区对
+- **多客户端** — `acceptor` 监听 Unix socket，每个被接受的 `connection` 拥有独立的缓冲区对（backlog 默认 16）
 - **编译期可配置** — 环形缓冲区容量为模板参数（默认 8MB），支持编译期特化
-- **事件驱动** — 基于 `poll` + `timerfd` 的事件循环，无信号依赖
+- **Asio 风格异步接口** — `io_context` / `acceptor` / `connection` / `steady_timer`，控制面基于 `poll` + `timerfd`，无信号依赖；数据面持续订阅、批量收割，可选 busy 轮询
 - **Header-only** — 库部分为纯头文件，通过 CMake INTERFACE target 引入即可使用
 
 ## 原理文档
 
 [memfd_create 与 mmap：从内核对象到跨进程共享内存](docs/memfd_create_mmap.md) 深入解释内存文件、虚拟地址/物理页、跨进程引用、缺页、镜像映射和资源回收，并提供可运行的错误码示例。
 
-端到端本机段/TCP/本机段测试及双机启动方法见 [gate/sidecar/world 链路基准](bench/chain.md)，输出RPC/s、完整RTT和MiB/s。
-
-事件监听的所有权、注册 ID、取消与定时器生命周期见 [EventLoop RAII 注册句柄](docs/event_registration.md)。
+通道层与帧层的完整技术说明见 [RingChannel 技术文档](docs/ring_channel.md)；busy 轮询的代价与契约见 [shm_busy_poll.md](docs/shm_busy_poll.md)。
 
 ## 异步控制面与批量数据面
 
@@ -34,7 +32,7 @@ cmake --build build-async --target async_echo_server async_echo_client
 ./build-async/async_echo_client /tmp/shm-async-echo.socket 10000
 ```
 
-[接口与生命周期约定](docs/asio_refactor.md)包含缓冲区所有权、完成时机、跨线程投递、同步非阻塞快路径及兼容边界。旧 `EventLoop` 和 `comm` 接口继续可用。
+[接口与生命周期约定](docs/asio_refactor.md)说明缓冲区所有权、完成时机、跨线程投递和同步非阻塞快路径。仓库只保留这一套上层接口；`ring_channel.hpp` / `codec.hpp` 等裸通道层仍可直接使用（见下文"API 用法"）。
 
 ## 系统要求
 
@@ -50,55 +48,57 @@ cmake .. -DCMAKE_BUILD_TYPE=Release
 make -j$(nproc)
 ```
 
-生成两个可执行文件：`server` 和 `client`。
+生成示例 `async_echo_server` / `async_echo_client`、`socket_server` / `socket_client`，基准 `bench_async_server` / `bench_async_echo` / `bench_shm` / `bench_socket` / `bench_batch` / `bench_codec`，以及 `test_*` 测试程序（找到 `3rd/protobuf` 时额外生成 proto 相关目标）。`./build.sh` 一键构建，`./build.sh --test` 构建并运行全部测试。
 
 ## 通道版本与边界保证
 
 通道通知使用非阻塞 eventfd（`EFD_NONBLOCK | EFD_CLOEXEC`），握手标签为 `kEventfd`。已放弃 Unix datagram socketpair 通知方案；使用该方案的旧客户端和服务端需要同步升级。`NotifyReadFd()` 用于 poll，`RingChannel::DrainNotify()` 一次读取合并计数，返回值不能视为消息数。
 
-共享 eventfd 通过 SCM_RIGHTS 传递，两端共享其 file status flags。通信双方必须保持 `O_NONBLOCK`，不得通过 `F_SETFL` 清除该属性；握手只校验当时的属性，不提供握手后对端改属性的隔离。此版本采用遵守协议的可信对端模型。在少连接、消息量受控的使用前提下，`ShmConnection::DrainRing()` 不设置读取预算，持续处理到环空、遇到不完整消息或连接关闭；`reader_wait` 按需通知继续保留。`RingChannel::WakeReader()` 仅作为显式本地唤醒接口，不再用于自动拆分读取批次。
+共享 eventfd 通过 SCM_RIGHTS 传递，两端共享其 file status flags。通信双方必须保持 `O_NONBLOCK`，不得通过 `F_SETFL` 清除该属性；握手只校验当时的属性，不提供握手后对端改属性的隔离。此版本采用遵守协议的可信对端模型。`shm::connection` 的接收路径对每段连续可读快照解析全部完整帧，默认每轮最多投递 `receive_options::max_messages_per_turn`（256）条消息后把控制权交回 `io_context`，0 表示读到环空；`reader_wait` 按需通知继续保留，busy 轮询模式下读方不睡眠。`RingChannel::WakeReader()` 仅作为显式本地唤醒接口。
 
-服务端为各在途连接独立执行握手，任务数量受 `SetMaxClients()` 约束；每条连接有 5 秒总期限，Stop 会打断并回收所有握手任务。连接结果绑定接受时的服务代次，Stop/Start 后不会收编旧结果。定时器 fd 为非阻塞；周期回调需排空计数，一次性回调已由包装层排空，再次排空安全返回 0。
+握手由 `acceptor::async_accept` / `connection::async_connect` 发起，每条连接独立执行并受 `connection_options::handshake_timeout`（默认 5 秒）约束；`close` / `cancel` / 析构会取消在途操作而不调用应用回调。定时器由 `steady_timer` 封装非阻塞 timerfd，业务回调只收到 `ErrorCode`，不接触 fd。
 
-边界回归可运行 `./build/test_audit_core_fixes` 和 `./build/test_audit_round2_fixes`，覆盖通知失败、fd 0、广播重入关闭、慢握手隔离、批次重启与eventfd 计数饱和、合并排空及端点验证。可通过 `-DSHM_IPC_SANITIZE=address,undefined` 构建对应 sanitizer 检查。
+边界回归由 `./build/test_async_connection`、`./build/test_batched_receive`、`./build/test_batched_send` 覆盖握手超时、错误 memfd 尺寸、满环背压、借用视图有效期与裸通道互通。可通过 `-DSHM_IPC_SANITIZE=address,undefined` 构建 sanitizer 检查。
 
 ## 连接调用约定
 
-`ShmConnection` 是单线程、受控codec接口：所有收发与连接管理在所属 EventLoop 线程执行，调用方在整个操作期间持有稳定的连接强引用。`Encode`、`EncodedSize`、`Decode`、`SendKeepAlive` 只做编解码，不调用连接管理/收发方法，不关闭连接、替换codec或调整连接缓冲；容量不足通过返回值与所需大小交给传输层处理。
+`shm::connection` 是单线程、可移动的连接对象：所有收发与连接管理在其所属 `io_context` 线程执行，未完成操作会钉住连接状态，析构时取消等待中的操作而不调用应用代码。`start_receive` 只注册一次，正常消息由数据收割路径直接投递，只有终止通知经过完成队列；消息回调返回 `ErrorCode` 且必须 `noexcept`，回调内可以 `try_send`、`pause_receive`、`stop_receive` 或 `close`，但不能重入接收或替换正在执行的订阅。
 
-codec及收发配置只在收发操作之外修改；不嵌套调用 `SendCmd` 或 `DrainRing`，不替换正在执行的回调。消息回调可以正常回复或 `Close`，owner已有的局部强引用负责完成收尾。Debug检查本连接的常见违约行为并assert；Release依赖该约定，热路径不额外复制连接/codec/回调的shared_ptr快照，也不移动编码缓冲所有权。
+`try_send_message` / `try_send_messages` 是同步非阻塞快路径：`kWouldBlock` 表示环空间不足或已有未完成发送，批量接口通过 `committed` 返回已提交前缀，已提交的消息不能重发。codec 只负责编解码，不能调用连接管理或收发方法。
 
 ## 快速开始
 
-终端 1 — 启动服务端：
+终端 1 — 启动服务端（第二个参数 `1` 开启 busy 轮询）：
 
 ```bash
-./build/server
+./build/async_echo_server /tmp/shm-async-echo.socket 1
 ```
 
-终端 2 — 启动客户端（可启动多个）：
+终端 2 — 启动客户端，收发 10000 条 `AsyncEchoMessage` 后自动退出：
 
 ```bash
-./build/client
+./build/async_echo_client /tmp/shm-async-echo.socket 10000
 ```
 
-客户端每 100ms 写入一条消息，服务端每 300ms 批量读取并回复。服务端故意设置较慢的读取频率以演示背压（backpressure）行为——当环形缓冲区写满时，客户端会收到"ring full"提示。
-
-支持同时运行多个客户端实例，每个客户端与服务端之间建立独立的双向通道，互不干扰。
+客户端发送带序号的 POD 消息，服务端原样回显，客户端校验后打印 `completed N echo RPCs`。`socket_server` / `socket_client` 是同一协议的 Unix socket 对照实现。
 
 ## 项目结构
 
 ```
 shm-cpp/
-├── CMakeLists.txt
+├── CMakeLists.txt / build.sh
 ├── include/shm_ipc/
+│   ├── async.hpp             # Asio 风格公共入口（io_context / acceptor / connection / steady_timer）
+│   ├── io_context.hpp        # 完成队列、executor、busy 轮询
+│   ├── acceptor.hpp / connection.hpp / steady_timer.hpp / endpoint.hpp
+│   ├── message_codec.hpp     # pod_message_codec<T> / protobuf_message_codec<T>
+│   ├── ring_channel.hpp      # 双向环形缓冲区通道 + fd 握手 + eventfd 通知
 │   ├── ringbuf.hpp           # 字节环形缓冲区（变长消息，模板化容量）
-│   ├── common.hpp            # RAII 封装 (UniqueFd, MmapRegion) 和 fd 传递工具
-│   ├── ring_channel.hpp      # 双向环形缓冲区通道
-│   └── event_loop.hpp        # poll + timerfd 事件循环
-└── src/
-    ├── server.cpp            # 多客户端服务端
-    └── client.cpp            # 客户端
+│   ├── codec.hpp / frame_reader.hpp / pod_codec.hpp / proto_codec.hpp   # 帧层
+│   └── common.hpp            # RAII 封装 (UniqueFd, MmapRegion) 和 fd 传递工具
+├── src/                      # async_echo_server / async_echo_client / socket_server / socket_client
+├── bench/                    # 基准程序与归档结果
+└── test/                     # assert 风格测试，无测试框架
 ```
 
 ## 架构
@@ -115,9 +115,9 @@ shm-cpp/
      ↓ mmap
   ═══════════════ 双向通道建立完成 ═══════════════════
 
-  5. try_write() → 环形缓冲区 ──(shm)──→ try_read()     # client→server 数据流
+  5. Send() → 环形缓冲区 ──(shm)──→ FrameReader::TryRecv()   # client→server 数据流
      write(eventfd) 通知 ──────────────────→                 # 唤醒读端
-  6. try_read()  ←──(shm)── 环形缓冲区 ← try_write()    # server→client 数据流
+  6. TryRecv()  ←──(shm)── 环形缓冲区 ← Send()          # server→client 数据流
                  ←──────────────────── write(eventfd) 通知   # 唤醒读端
   7. shutdown(socket) ──────────────────────→ 断开 + 清理     # 关闭连接
 ```
@@ -158,7 +158,7 @@ shm-cpp/
 |------|--------|------|
 | `RingBuf<Capacity>` | `ringbuf.hpp` | 无锁字节环形缓冲区，Capacity 为数据区大小（2 的幂，默认 8MB） |
 | `RingChannel<Capacity>` | `ring_channel.hpp` | 封装一对 RingBuf + memfd 创建 + fd 交换握手 |
-| `EventLoop` | `event_loop.hpp` | 基于 poll + timerfd 的单线程事件循环 |
+| `io_context` / `acceptor` / `connection` / `steady_timer` | `io_context.hpp` 等 | Asio 风格异步控制面：poll 驱动的就绪分发、完成队列、非阻塞握手、timerfd 定时器 |
 | `UniqueFd` | `common.hpp` | RAII 文件描述符 |
 | `MmapRegion` | `common.hpp` | RAII mmap 映射区 |
 | `send_fd` / `recv_fd` | `common.hpp` | Unix socket `SCM_RIGHTS` fd 传递 |
@@ -169,46 +169,61 @@ shm-cpp/
 
 ```cpp
 #include <shm_ipc/ring_channel.hpp>
+#include <shm_ipc/codec.hpp>
+#include <shm_ipc/frame_reader.hpp>
 
-// 16MB 容量（单条消息最大 ~8MB）
+// 16MB 容量（单条消息最大 = kMaxWriteSize ≈ 8MB）
 using LargeChannel = shm::RingChannel<16 * 1024 * 1024>;
 
-auto ch = LargeChannel::connect(socket_fd);
+// socket_fd 为已连接的 Unix socket；两端必须使用相同 Capacity 并选择不同角色
+LargeChannel ch;
+const auto ec = LargeChannel::CreateRingChannel(socket_fd, shm::ChannelRole::kClient, &ch);
 
-// 发送变长消息（1 字节到 max_msg_size）
-ch.try_write(data, len, seq);            // 写不下返回 -1
-ch.force_write(data, len, seq);          // 写不下时丢弃最旧消息
+// 发送变长消息：帧层加 [MsgHeader 8B]，写不下返回 -1
+shm::Send(ch, data, len, seq);
 
-// 接收消息
-char buf[8 * 1024 * 1024];
-uint32_t len, seq;
-ch.try_read(buf, &len, &seq);            // 无消息返回 -1
+// 零拷贝读取：TryRecv 直接给出环内指针，下一次 TryRecv 或析构时提交读游标
+shm::FrameReader reader;
+const void* payload = nullptr;
+uint32_t len = 0;
+if (reader.TryRecv(ch, &payload, &len) == 0)
+{
+    // 使用 payload[0..len)，不要保存该指针
+}
 
 // 查询状态
-ch.readable();        // 读端已使用字节数
-ch.writable_bytes();  // 写端剩余字节数
-ch.max_msg_size;      // 编译期常量：单条消息最大载荷
+ch.Readable();                       // 读端已使用字节数
+ch.WritableBytes();                  // 写端剩余字节数
+LargeChannel::kMaxWriteSize;         // 编译期常量：单条消息最大载荷
 ```
 
-### 使用事件循环
+### 使用 Asio 风格接口
 
 ```cpp
-#include <shm_ipc/event_loop.hpp>
+#include <shm_ipc/async.hpp>
 
-shm::EventLoop loop;
+shm::io_context context;
+const auto configured = context.set_busy_polling(true); // 可选：busy 轮询，默认每 256 轮检查一次控制 fd
 
-// 添加定时器（200ms 间隔）
-loop.add_timer(200, [](int tfd, short) {
-    shm::EventLoop::drain_timerfd(tfd);
+shm::steady_timer timer(context);
+timer.expires_after(std::chrono::milliseconds(200));
+const auto waited = timer.async_wait([](shm::ErrorCode) noexcept {
     // 定时逻辑 ...
 });
 
-// 监听 fd
-loop.add_fd(some_fd, [](int fd, short revents) {
-    // 处理事件 ...
+shm::connection peer(context);
+const auto connected = peer.async_connect(shm::endpoint("/tmp/shm-async-echo.socket"),
+                                          [&](shm::ErrorCode result) noexcept {
+    if (result != shm::ErrorCode::kOk)
+        return;
+    const auto received = peer.start_receive(
+        [&](shm::ErrorCode, shm::message_view view) noexcept -> shm::ErrorCode {
+            return peer.try_send(view.bytes); // echo
+        });
+    (void)received;
 });
 
-loop.run();
+const auto run = context.run();
 ```
 
 ### 直接使用环形缓冲区

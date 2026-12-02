@@ -1,6 +1,6 @@
 # RingChannel 技术文档
 
-当前通知后端为非阻塞 eventfd，已放弃 socketpair 通知方案。fd 通过 SCM_RIGHTS 共享，双方必须保持 O_NONBLOCK，不得修改共享阻塞属性；握手时验证类型与非阻塞属性。DrainNotify 一次读取合并计数，该计数不等于消息数量。ShmConnection 已删除读取预算，持续读取到环空、不完整消息或连接关闭；WakeReader 作为显式本地唤醒接口保留。
+当前通知后端为非阻塞 eventfd，已放弃 socketpair 通知方案。fd 通过 SCM_RIGHTS 共享，双方必须保持 O_NONBLOCK，不得修改共享阻塞属性；握手时验证类型与非阻塞属性。DrainNotify 一次读取合并计数，该计数不等于消息数量。`shm::connection` 的接收路径对每段连续快照读取到环空或不完整消息，默认每轮最多投递 256 条后让出 `io_context`；WakeReader 作为显式本地唤醒接口保留。
 
 
 ## 1. 架构总览
@@ -9,7 +9,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│     应用层 (server.cpp / client.cpp / ShmServer 等)       │
+│     应用层 (shm::connection / acceptor / io_context)    │
 ├─────────────────────────────────────────────────────────┤
 │   编解码层 (codec.hpp / frame_reader.hpp)                 │
 │   Send / SendFrame / SendFrameBatch / FrameReader         │
@@ -395,7 +395,7 @@ load  write_pos  → 与基线比较         Waiting → exchange(Awake)，抢�
 1. 读方的基线 `seen_write` 必须在**读环之前**取（`RingChannel::WritePos()`）。如果在读完之后才取，期间到达的数据会被算进基线，复查时看不出变化，读方带着未处理的数据睡去
 2. `PrepareWait` 返回 `false` 表示有新数据，不得睡眠，应继续读取
 
-从未调用过 `PrepareWait` 的读方（如 `src/server.cpp`、`src/client.cpp`、`test_codec`），标志保持初值 `kReaderNotifyAlways`，写方每次都通知，行为与引入 `reader_wait` 之前一致。
+从未调用过 `PrepareWait` 的读方（如 `test_codec`、`bench_shm` 等直接使用裸通道的程序），标志保持初值 `kReaderNotifyAlways`，写方每次都通知，行为与引入 `reader_wait` 之前一致。
 
 ### 4.9 Peek / CommitRead — 零拷贝读取
 
@@ -506,7 +506,7 @@ uint64_t WritePos() const;    // 取基线：必须在读环之前调用
 uint64_t ReadPos() const;
 ```
 
-读方的标准循环（`ShmConnection::DrainRing` 即是如此）：
+读方的标准循环（`shm::connection` 的 `drain_stream` 即是如此；busy 轮询模式下跳过 `PrepareWait`，直接回到自旋）：
 
 ```cpp
 do {
@@ -519,7 +519,7 @@ do {
 eventfd 的特性使其非常适合此场景：
 
 - **轻量**：仅维护一个 64 位计数器，`write` 累加，`read` 归零并返回
-- **可 poll/epoll/select**：可集成到事件循环（EventLoop 基于 poll）
+- **可 poll/epoll/select**：可集成到事件循环（`io_context` 的 reactor 基于 poll）
 - **`EFD_NONBLOCK`**：非阻塞模式，无数据时 `read` 返回 `EAGAIN`
 - **`EFD_CLOEXEC`**：exec 时自动关闭，防止 fd 泄露
 
@@ -651,9 +651,9 @@ len = payload 字节数（不含 MsgHeader）
 
 | codec              | payload 布局                                              |
 | ------------------ | --------------------------------------------------------- |
-| `PodCodec<T>`    | `[tag u32][T bytes]`，接收时校验 tag                    |
-| `SimplePodCodec` | `[tag u32][T bytes]`，`std::any` 模型的通用 POD codec |
+| `PodCodec<T>` / `pod_message_codec<T>`  | `[tag u32][T bytes]`，接收时校验 tag                    |
 | `ProtoCodec<T>`  | `[type_name_len u16][type_name][pb bytes]`              |
+| `protobuf_message_codec<T>` | `[pb bytes]`，类型由编译期绑定，Asio 风格接口使用       |
 
 POD 类型通过 `SHM_IPC_REGISTER_POD` 宏与 4 字节标签绑定：
 
@@ -663,6 +663,8 @@ SHM_IPC_REGISTER_POD(Heartbeat, 0x48425454)  // "HBTT"
 ```
 
 宏展开后特化 `TypeTag<Heartbeat>`，同时 `static_assert` 强制要求类型满足 `std::is_trivially_copyable_v`。未注册的类型在编译期即报错。
+
+`pod_message_codec<T>` / `protobuf_message_codec<T>` 是 Asio 风格 `connection` 使用的 codec：`start_receive(output, handler)` 解码到调用方持有的 `T` 对象（跨回调复用，无逐消息堆分配），`try_send_message(value)` 直接把编码结果写入 ring 预留空间。帧内字节不保证满足 `alignof(T)`，codec 以 `memcpy` 取出副本，不要直接转型；Protobuf 的解析仍由应用处理借用视图并检查返回值。自定义 codec 只需提供 `encoded_size` / `encode` / `decode`，且不得调用连接管理或收发方法。
 
 ### 7.3 发送接口
 
@@ -785,7 +787,7 @@ Client 进程                                        Server 进程
 
 端到端吞吐（2026-11-10 历史测量，-O2，中位数）：64B 约 3000 万 msg/s（约 1.9 GB/s），16KB 约 24.8 GB/s，大消息（≥1MB）受内存带宽限制。相对 Unix socket，小包领先约 45–49 倍，1–2MB 约 1.6–1.7 倍。
 
-读方持续忙碌（有积压）时，`reader_wait` 使写方只在读方睡眠时才写 eventfd，忙碌期间省掉每条消息一次的 `write` syscall；batch=1（ping-pong）读方每次都要睡眠，无变化。具体对比曾记录于 `bench_app` 的 batch 扫描日志（已归档）。
+读方持续忙碌（有积压）时，`reader_wait` 使写方只在读方睡眠时才写 eventfd，忙碌期间省掉每条消息一次的 `write` syscall；batch=1（ping-pong）读方每次都要睡眠，无变化。具体对比曾记录于旧应用层基准的 batch 扫描日志（已归档至 git 历史）。
 
 ### 9.3 相比传统 IPC 的优势
 
@@ -887,76 +889,67 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 
 ## 11. 源文件索引
 
-| 文件                                      | 职责                                                                                                                            |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `include/shm_ipc/error.hpp`             | `ErrorCode` 统一错误码、`ErrnoToErrorCode` errno 归类                                                                       |
-| `include/shm_ipc/common.hpp`            | `UniqueFd`, `MmapRegion`（含 `MapMirrored`）, `CreateMemfd`, `SendFd`/`RecvFd`, `CreateEventfd`, Unix socket 辅助 |
-| `include/shm_ipc/ringbuf.hpp`           | `RingBuf<Cap>` — 无锁 SPSC 字节环、`BatchWriter`、`reader_wait` 按需通知                                                 |
-| `include/shm_ipc/ring_channel.hpp`      | `RingChannel<Cap>` — 双向通道封装，fd 握手协议，`ChannelBatchWriter`，`PrepareWait`                                      |
-| `include/shm_ipc/codec.hpp`             | `MsgHeader`, `Encode`/`Decode`, `Send`/`SendFrame`/`SendFrameBatch`, `SHM_IPC_REGISTER_POD`                       |
-| `include/shm_ipc/frame_reader.hpp`      | `FrameReader` — 零拷贝流式帧提取（Peek + CommitRead）                                                                        |
-| `include/shm_ipc/pod_codec.hpp`         | `PodCodec<T>` — POD 消息 codec，payload = `[tag u32][T bytes]`                                                             |
-| `include/shm_ipc/simple_pod_codec.hpp`  | `codec::SimplePodCodec` — `std::any` 模型的通用 POD codec                                                                  |
-| `include/shm_ipc/proto_codec.hpp`       | `ProtoCodec<T>` — protobuf 消息 codec（需要 protobuf）                                                                       |
-| `include/shm_ipc/messages.hpp`          | `Heartbeat`, `ClientMsg` 应用层 POD 消息定义                                                                                |
-| `include/shm_ipc/event_loop.hpp`        | `EventLoop` — poll + timerfd 事件循环                                                                                        |
-| `include/shm_ipc/client_state.hpp`      | `ClientState` — 连接状态聚合                                                                                                 |
-| `include/shm_ipc/shm_connection.hpp` 等 | 上层接口：`ShmConnection` / `ShmServer` / `ShmAsyncClient` / `ShmClient`（实现 `include/comm/` 接口）                 |
-| `src/server.cpp`                        | 多客户端服务端，EventLoop 驱动                                                                                                  |
-| `src/client.cpp`                        | 客户端，定时发送 + eventfd 接收                                                                                                 |
-| `bench/bench_shm.cpp`                   | fork + socketpair 回声延迟基准测试                                                                                              |
-| `bench/bench_app.cpp`                   | 上层接口（ShmServer + ShmAsyncClient）按批吞吐基准                                                                              |
+| 文件 | 职责 |
+| --- | --- |
+| `include/shm_ipc/async.hpp` | Asio 风格公共入口：`io_context` / `executor` / `acceptor` / `connection` / `steady_timer` / codec |
+| `include/shm_ipc/io_context.hpp` | `io_context` — 完成队列、executor、跨线程 `post`、busy 轮询；`executor` / `executor_work_guard` |
+| `include/shm_ipc/acceptor.hpp` | `acceptor` — Unix socket 监听，`async_accept` 非阻塞并行握手 |
+| `include/shm_ipc/connection.hpp` | `connection` — `async_connect` / `start_receive` / `try_send[_messages]` / `async_send` / `async_receive` |
+| `include/shm_ipc/steady_timer.hpp` | `steady_timer` — timerfd 封装，`async_wait` 只交付 `ErrorCode` |
+| `include/shm_ipc/endpoint.hpp` | `endpoint` — Unix socket 路径校验 |
+| `include/shm_ipc/message_codec.hpp` | `pod_message_codec<T>` / `protobuf_message_codec<T>` |
+| `include/shm_ipc/buffer.hpp` | `const_buffer` / `mutable_buffer` / `message_view` |
+| `include/shm_ipc/detail/reactor.hpp` | poll 就绪分发，按注册身份快照查找对象 |
+| `include/shm_ipc/detail/connection_state.hpp` | 连接状态：非阻塞握手、`drain_stream` 收割、同步非阻塞发送、`kWouldBlock` 暂停/恢复 |
+| `include/shm_ipc/detail/fd_exchange.hpp` | 非阻塞的 256 字节 tagged `SCM_RIGHTS` 记录收发 |
+| `include/shm_ipc/detail/channel_access.hpp` | `connection_state` 访问 `RingChannel` 内部字段的桥接 |
+| `include/shm_ipc/error.hpp` | `ErrorCode` 统一错误码、`ErrnoToErrorCode` errno 归类 |
+| `include/shm_ipc/common.hpp` | `UniqueFd`, `MmapRegion`（含 `MapMirrored`）, `CreateMemfd`, `SendFd`/`RecvFd`, `CreateEventfd`, Unix socket 辅助 |
+| `include/shm_ipc/ringbuf.hpp` | `RingBuf<Cap>` — 无锁 SPSC 字节环、`BatchWriter`、`reader_wait` 按需通知 |
+| `include/shm_ipc/ring_channel.hpp` | `RingChannel<Cap>` — 双向通道封装，fd 握手协议，`ChannelBatchWriter`，`PrepareWait` |
+| `include/shm_ipc/message_header.hpp` | `MsgHeader`、`TypeTag<T>`、`SHM_IPC_REGISTER_POD` |
+| `include/shm_ipc/codec.hpp` | `Encode`/`Decode`, `Send`/`SendFrame`/`SendFrameBatch` |
+| `include/shm_ipc/frame_reader.hpp` | `FrameReader` — 零拷贝流式帧提取（Peek + CommitRead） |
+| `include/shm_ipc/pod_codec.hpp` | `PodCodec<T>` — POD 消息 codec，payload = `[tag u32][T bytes]` |
+| `include/shm_ipc/proto_codec.hpp` | `ProtoCodec<T>` — protobuf 消息 codec（需要 protobuf） |
+| `include/shm_ipc/codec_interface.hpp` | `ICodec` — 类型擦除的 encode/decode/send/recv 接口 |
+| `include/shm_ipc/messages.hpp` | `Heartbeat`, `ClientMsg` 应用层 POD 消息定义 |
+| `src/async_echo_server.cpp` | Asio 风格 echo 服务端（`bench_async_server` / `bench_decoded_server` 同源） |
+| `src/async_echo_client.cpp` | Asio 风格 echo 客户端 |
+| `src/socket_server.cpp` / `src/socket_client.cpp` | 同协议 Unix socket 对照 |
+| `bench/bench_shm.cpp` | fork + socketpair 裸 ring 回声延迟基准 |
+| `bench/bench_async_echo.cpp` | Asio 风格 1KiB 随机 batch 基准客户端 |
 
-### 异常与时间边界
+### 时间与错误边界
 
 通道握手使用一个 `steady_clock` 截止时间，四次 fd 交换共享 5 秒预算。
 短读、短写和 EINTR 都不重置预算；超时返回 `kTimeout`，errno 出参为
 `ETIMEDOUT`。握手使用 `poll` 配合非阻塞的单次系统调用，不修改调用方的
-socket 收发超时配置。
+socket 收发超时配置。`connection_options::handshake_timeout` 以毫秒表示，
+由 `int64` 持有，避免超过 INT32_MAX 的时间截断。
 
-`ShmConnection` 的 codec 或消息回调抛异常时，连接执行 shutdown，异常
-继续向外传播。已投递的帧会提交读取，不再重放；未投递的剩余数据随连接
-关闭处理。关闭回调抛异常时，连接上下文及 RPC 上下文仍会清理。
+接收快照跨环尾时，`drain_stream` 把两段拷贝到按需增长的回退缓冲后再解析；
+发送侧 `try_send_message` 的编码预留若因普通映射跨尾失败，同样回退到编码
+缓冲和跨尾写入路径。回退缓冲分配失败返回 `kNoMemory` 并关闭连接。
 
-直接编码预留因普通映射跨尾失败时，会回退到编码缓冲和跨尾写入路径。
-验证超时及一次性定时器使用 int64 毫秒，避免超过 INT32_MAX 的时间截断；
-无法由平台 time_t 表示的超时会返回参数错误。
-
-### 读取所有权、重入与调度预算
+### 读取所有权与重入
 
 `FrameReader` 不可复制，也不可移动赋值。移动构造会转移待提交帧并清空
 源对象的待提交长度，避免重复推进读游标；含有 FrameReader 的 codec 同样
 不可复制。调用方应在 reader 销毁前提交最后一帧。
 
-异步客户端为每次 Connect 分配事务代次。旧建连回调抛异常时，只能回滚
-同一代次的连接，不能关闭回调内重连成功的新连接。
+消息回调收到的 `message_view` 只在回调期间有效；回调返回 `kWouldBlock`
+时该帧不被消费并进入暂停，等待 `resume_receive()`；其他非 `kOk` 返回值
+提交已消费前缀并关闭连接。回调内不能重入接收或替换当前订阅，但可以
+`try_send`、`pause_receive`、`stop_receive` 或 `close`；关闭或移动/销毁连接
+时，订阅状态引用保证当前回调内的视图有效。
 
-正常 `DrainRing` 每轮最多处理 64 个消息或心跳、256 KiB 数据，或处理至
-2 ms 预算用尽，达到任一条件即让出事件循环。检查发生在一帧处理完成后，
-单帧解码和用户回调不能被抢占。剩余数据通过本地 eventfd 安排下一轮消费，
-无需对端继续写入。EOF 路径使用 `DrainRing(true)` 完整处理尾部数据。
+同一 `io_context` 不允许嵌套或并发 `run()`。已有 `run` 尚未完全退出时，
+再次调用返回 `kInvalidArgument`。`stop()` 只请求退出，运行守卫保证正常
+退出、错误码返回时都会释放，之后 `restart()` 可再次运行。
 
-同步客户端的零长度读取立即返回 0；非零长度且缓冲指针为空返回 -1，
-错误码为 `kInvalidArgument`。读取上限按环容量限制，避免 size_t 转为
-uint32_t 时截断。
+### 路径输入
 
-同一 `EventLoop` 不允许嵌套或并发 `Run()`。已有 Run 尚未完全退出时，
-再次调用返回 `kInvalidArgument`，errno 出参为 `EBUSY`。`Stop()` 只请求
-退出，独占运行守卫会覆盖剩余分发、post-dispatch 钩子和墓碑回收；
-正常退出、错误码返回及回调抛异常后，守卫都会释放，允许再次运行。
-
-### 回调替换及路径输入
-
-连接、服务端和异步客户端的回调槽位会在调用期间保留当前回调实例。
-回调内替换或清空自身只影响后续调用；当前捕获对象一直存活到本次调用
-结束，mutable 捕获的状态也会保留。该机制不会在每次分发时复制函数对象。
-验证回调返回后，已拒绝或关闭的连接不再触发建连回调；等待异步验证的
-连接仍保持原有建连通知语义。
-
-文件系统 Unix socket 路径不允许嵌入 NUL。监听、连接及 unlink 共用路径
-校验；含 NUL 的路径不会被截断或进入系统调用，监听/连接返回
-`kInvalidArgument`，errno 出参为 `EINVAL`。
-
-服务端收编握手完成连接时，先构造临时队列，再清除握手 eventfd 通知。
-队列构造分配失败会返回 `kNoMemory`，完成队列及可读通知保持原状；
-调用方恢复 `Run()` 后可继续收编，无需等待新客户端到来。
+Unix socket 路径不允许嵌入 NUL。`endpoint`、监听、连接及 unlink 共用
+`CopyUnixPath` 校验；含 NUL 或超长的路径不会被截断或进入系统调用，
+监听/连接返回 `kInvalidArgument`，errno 出参为 `EINVAL` / `ENAMETOOLONG`。

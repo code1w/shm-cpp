@@ -1,6 +1,6 @@
 # 异步控制面与批量数据面
 
-本分支保留 `shm::io_context`、`executor`、`executor_work_guard`、`steady_timer`、`endpoint`、`acceptor` 和 `connection`，连接、接受、定时器使用异步完成语义；数据面使用持续消息订阅和批量收割。新增公共入口为 `<shm_ipc/async.hpp>`；保持 C++17、Linux、header-only，不依赖 Boost，也不要求协程。
+仓库只保留一套上层公共接口：`shm::io_context`、`executor`、`executor_work_guard`、`steady_timer`、`endpoint`、`acceptor` 和 `connection`，连接、接受、定时器使用异步完成语义；数据面使用持续消息订阅和批量收割。公共入口为 `<shm_ipc/async.hpp>`；保持 C++17、Linux、header-only，不依赖 Boost，也不要求协程。
 
 ## 分层与职责
 
@@ -128,11 +128,11 @@ POD 使用 `pod_message_codec<T>`，类型通过既有 `SHM_IPC_REGISTER_POD` �
 
 codec 只负责编解码，不能重入连接管理、收发或替换正在使用的配置。
 
-## 兼容与边界
+## 边界
 
-旧 `EventLoop`、`ShmServer`、`ShmAsyncClient`、`ShmClient` 及 `comm` 接口保留原行为，旧示例和基准继续可用。新版为新的首选公共接口，旧应用可分阶段迁移。
+旧 `EventLoop`、`ShmServer`、`ShmAsyncClient`、`ShmClient` 及 `comm` 接口已连同其示例、测试和基准一并删除；`bench/results/` 下涉及旧接口的目录只是历史记录。
 
-复用既有 RingBuf、镜像映射与通知协议；只抽取共用的 memfd 验证和消息头定义。新 API 每方向使用默认8MiB环，消息帧为 `[MsgHeader 8B][payload]`。它与既有低层 `RingChannel` 加帧层互通，测试已验证；旧上层 `SimplePodCodec` 的无外层帧格式不同，不能直接混接这两套应用协议。
+复用 RingBuf、镜像映射与通知协议；共用 memfd 验证和消息头定义。API 每方向使用默认 8MiB 环，消息帧为 `[MsgHeader 8B][payload]`，与低层 `RingChannel` 加帧层（`Send` / `FrameReader`）互通，`test_async_connection` 的裸通道互通用例已验证。
 
 ## 验证与性能
 
@@ -143,8 +143,8 @@ codec 只负责编解码，不能重入连接管理、收发或替换正在使�
 ./build-async/test_async_protobuf  # 安装 Protobuf 时生成
 ```
 
-覆盖：延迟且恰好一次完成、停止/恢复、跨线程投递、定时器公平性、取消与销毁、内存失败恢复、并行慢握手、满环背压、强制非镜像回绕、借用视图关闭后的有效期、旧通道互通、错误 memfd 尺寸，以及 fd/mmap 恢复。
+覆盖：延迟且恰好一次完成、停止/恢复、跨线程投递、定时器公平性、取消与销毁、内存失败恢复、并行慢握手、满环背压、强制非镜像回绕、借用视图关闭后的有效期、裸通道互通、错误 memfd 尺寸，以及 fd/mmap 恢复。`./build.sh --test` 可一次运行全部测试。
 
 所有新测试与示例禁止异常；ASan/UBSan 验证及配对结果见 2026-11-30 混合模式验证记录（结果目录已归档至 git 历史 `66d24b78`）。原始逐消息完成原型保存在前一提交及其归档中。
 
-`bench_async_server` / `bench_async_echo` 提供1KiB随机batch基准。基准服务端与客户端均使用持久订阅和批量提交；发送使用同步非阻塞快路径，控制事件用于背压恢复。新旧 API 帧格式和操作组织不同，比较结果必须结合这些差异解释。
+`bench_async_server` / `bench_async_echo` 提供 1KiB 随机 batch 基准。基准服务端与客户端均使用持久订阅和批量提交；发送使用同步非阻塞快路径，控制事件用于背压恢复。调用方式见 [bench.md](../bench/bench.md)，归档结果见 `bench/results/`。

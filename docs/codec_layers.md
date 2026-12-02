@@ -214,7 +214,7 @@ ProtoCodec<T>::Recv(ch, out)
 
 ## ICodec 接口
 
-`codec_interface.hpp` 定义了类型无关的虚接口 `ICodec`，使调用方（如 server.cpp 的 client_state）不需要知道具体是 PodCodec 还是 ProtoCodec：
+`codec_interface.hpp` 定义了类型无关的虚接口 `ICodec`，使调用方不需要知道具体是 PodCodec 还是 ProtoCodec；Asio 风格 `connection` 则通过 `pod_message_codec<T>` / `protobuf_message_codec<T>` 的编译期 codec 概念实现同样的解耦：
 
 ```cpp
 class ICodec {

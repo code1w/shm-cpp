@@ -1,0 +1,108 @@
+{
+  "legacy_commit": "64abcc0c07010b349cac235ea098ebc18c9ae9aa+worktree",
+  "legacy_source": "worktree",
+  "asio_commit": "64abcc0c07010b349cac235ea098ebc18c9ae9aa",
+  "rounds": 5,
+  "seconds": 5,
+  "warmup": 1,
+  "cpus": [
+    9,
+    13
+  ],
+  "frame_bytes": 1036,
+  "serialized_bytes": 1028,
+  "application_payload_bytes": 1016,
+  "codec": "POD",
+  "reply": "decode+encode, reused object, shared codec",
+  "batch": "uniform random 1..128; same paired seed; first 256 hash checked",
+  "batch_min": 1,
+  "batch_max": 128,
+  "workloads": [
+    [
+      1,
+      128
+    ]
+  ],
+  "diagnostic": false,
+  "rtt": "same driver: hash sampling stride 64, timestamp and payload checks, histogram",
+  "flags": [
+    "c++",
+    "-std=c++17",
+    "-O3",
+    "-DNDEBUG",
+    "-pthread",
+    "-Wall",
+    "-Wextra",
+    "-pedantic"
+  ],
+  "build_commands": {
+    "legacy_server": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/tmp/controlled-busy-b/source_snapshot/legacy/include",
+      "-I/tmp/controlled-busy-b/source_snapshot/include",
+      "/tmp/controlled-busy-b/source_snapshot/bench/bench_controlled_legacy_server.cpp",
+      "-o",
+      "/tmp/controlled-busy-b/build/legacy_server"
+    ],
+    "legacy_client": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/tmp/controlled-busy-b/source_snapshot/legacy/include",
+      "-I/tmp/controlled-busy-b/source_snapshot/include",
+      "-DSHM_BENCH_CONTROLLED_LEGACY",
+      "/tmp/controlled-busy-b/source_snapshot/bench/bench_async_echo.cpp",
+      "-o",
+      "/tmp/controlled-busy-b/build/legacy_client"
+    ],
+    "asio_server": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/tmp/controlled-busy-b/source_snapshot/include",
+      "-DSHM_ECHO_DECODE_REPLY",
+      "/tmp/controlled-busy-b/source_snapshot/src/async_echo_server.cpp",
+      "-o",
+      "/tmp/controlled-busy-b/build/asio_server"
+    ],
+    "asio_client": [
+      "c++",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-pthread",
+      "-Wall",
+      "-Wextra",
+      "-pedantic",
+      "-I/tmp/controlled-busy-b/source_snapshot/include",
+      "/tmp/controlled-busy-b/source_snapshot/bench/bench_async_echo.cpp",
+      "-o",
+      "/tmp/controlled-busy-b/build/asio_client"
+    ]
+  },
+  "binary_sha256": {
+    "legacy_server": "6ac6ed8a8f7fa0f7709514bae656c6f70663b8eeaed2c205b2968fd4056f1c22",
+    "legacy_client": "cbebcc917c087ad7740af12b7131a06ca2046f7a4909a6d5ec25eb67ae8756be",
+    "asio_server": "ed0855bc1b90481628352f5badb274ff9e1083bfe47a2baa1de62d9769ea5461",
+    "asio_client": "046b1e20e2521af417b34cb833d72a0ab115f30ed05f827e10662a4f95b483d7"
+  },
+  "legacy_adaptation": "Legacy = working tree ShmServer/ShmAsyncClient (non-asio API); only the benchmark codec/driver adapter differs. Messages are tag + raw bytes (no std::any); decode reuses one aligned codec member, send passes a pointer, no per-message allocation.",
+  "intrinsic_differences": "Transport scheduling, codec dispatch/type erasure, ring send/receive and notification paths are implementation differences under test. Startup/handshake excluded from timing. Exceptions enabled in both builds."
+}

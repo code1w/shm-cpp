@@ -1,8 +1,4 @@
-#ifdef SHM_BENCH_CONTROLLED_LEGACY
-#include "controlled_legacy.hpp"
-#else
 #include <shm_ipc/async.hpp>
-#endif
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -10,17 +6,10 @@
 #include "random_batch.hpp"
 #include "controlled_message.hpp"
 
-#ifdef SHM_BENCH_CONTROLLED_LEGACY
-using bench_context = controlled::context;
-using bench_connection = controlled::connection;
-using bench_timer = controlled::timer;
-using bench_endpoint = controlled::endpoint;
-#else
 using bench_context = shm::io_context;
 using bench_connection = shm::connection;
 using bench_timer = shm::steady_timer;
 using bench_endpoint = shm::endpoint;
-#endif
 using E = shm::ErrorCode;
 static uint64_t now() noexcept
 {

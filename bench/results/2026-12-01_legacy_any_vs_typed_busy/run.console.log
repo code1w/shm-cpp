@@ -1,0 +1,169 @@
+# started 2026-12-01T18:32:48
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13
+type=small  mode=any   batch=   1 total=1000000 time= 10.319s rate=    96906 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13 --typed
+type=small  mode=typed batch=   1 total=1000000 time= 10.200s rate=    98037 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch=  64 total=5000000 time=  1.042s rate=  4798180 msg/s      73.2 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch=  64 total=5000000 time=  1.028s rate=  4862703 msg/s      74.2 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch= 512 total=5000000 time=  0.392s rate= 12766544 msg/s     194.8 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch= 512 total=5000000 time=  0.344s rate= 14534537 msg/s     221.8 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big
+type=big4k  mode=any   batch=  64 total=200000 time=  0.168s rate=  1190791 msg/s    4669.7 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big --typed
+type=big4k  mode=typed batch=  64 total=200000 time=  0.118s rate=  1696649 msg/s    6653.4 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13 --typed
+type=small  mode=typed batch=   1 total=1000000 time= 10.263s rate=    97441 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13
+type=small  mode=any   batch=   1 total=1000000 time= 10.237s rate=    97686 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch=  64 total=5000000 time=  1.046s rate=  4781943 msg/s      73.0 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch=  64 total=5000000 time=  1.064s rate=  4698446 msg/s      71.7 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch= 512 total=5000000 time=  0.380s rate= 13143150 msg/s     200.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch= 512 total=5000000 time=  0.396s rate= 12626046 msg/s     192.7 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big --typed
+type=big4k  mode=typed batch=  64 total=200000 time=  0.120s rate=  1659886 msg/s    6509.3 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big
+type=big4k  mode=any   batch=  64 total=200000 time=  0.168s rate=  1189200 msg/s    4663.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13
+type=small  mode=any   batch=   1 total=1000000 time= 10.317s rate=    96928 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13 --typed
+type=small  mode=typed batch=   1 total=1000000 time= 10.226s rate=    97787 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch=  64 total=5000000 time=  1.074s rate=  4656720 msg/s      71.1 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch=  64 total=5000000 time=  1.043s rate=  4793498 msg/s      73.1 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch= 512 total=5000000 time=  0.392s rate= 12742116 msg/s     194.4 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch= 512 total=5000000 time=  0.342s rate= 14607893 msg/s     222.9 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big
+type=big4k  mode=any   batch=  64 total=200000 time=  0.168s rate=  1189246 msg/s    4663.6 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big --typed
+type=big4k  mode=typed batch=  64 total=200000 time=  0.117s rate=  1705565 msg/s    6688.4 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13 --typed
+type=small  mode=typed batch=   1 total=1000000 time= 10.238s rate=    97673 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13
+type=small  mode=any   batch=   1 total=1000000 time= 10.303s rate=    97057 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch=  64 total=5000000 time=  1.054s rate=  4741618 msg/s      72.4 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch=  64 total=5000000 time=  1.066s rate=  4692102 msg/s      71.6 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch= 512 total=5000000 time=  0.358s rate= 13960426 msg/s     213.0 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch= 512 total=5000000 time=  0.428s rate= 11677673 msg/s     178.2 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big --typed
+type=big4k  mode=typed batch=  64 total=200000 time=  0.119s rate=  1687675 msg/s    6618.2 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big
+type=big4k  mode=any   batch=  64 total=200000 time=  0.171s rate=  1171351 msg/s    4593.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13
+type=small  mode=any   batch=   1 total=1000000 time= 10.271s rate=    97363 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13 --typed
+type=small  mode=typed batch=   1 total=1000000 time= 10.095s rate=    99061 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch=  64 total=5000000 time=  1.058s rate=  4726675 msg/s      72.1 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch=  64 total=5000000 time=  1.036s rate=  4825703 msg/s      73.6 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch= 512 total=5000000 time=  0.393s rate= 12717706 msg/s     194.1 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch= 512 total=5000000 time=  0.344s rate= 14546290 msg/s     222.0 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big
+type=big4k  mode=any   batch=  64 total=200000 time=  0.168s rate=  1189819 msg/s    4665.9 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big --typed
+type=big4k  mode=typed batch=  64 total=200000 time=  0.117s rate=  1704205 msg/s    6683.1 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13 --typed
+type=small  mode=typed batch=   1 total=1000000 time= 10.312s rate=    96977 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13
+type=small  mode=any   batch=   1 total=1000000 time= 10.277s rate=    97307 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch=  64 total=5000000 time=  1.034s rate=  4837563 msg/s      73.8 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch=  64 total=5000000 time=  1.043s rate=  4791835 msg/s      73.1 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch= 512 total=5000000 time=  0.344s rate= 14518737 msg/s     221.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch= 512 total=5000000 time=  0.423s rate= 11823126 msg/s     180.4 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big --typed
+type=big4k  mode=typed batch=  64 total=200000 time=  0.123s rate=  1628748 msg/s    6387.2 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big
+type=big4k  mode=any   batch=  64 total=200000 time=  0.168s rate=  1187115 msg/s    4655.3 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13
+type=small  mode=any   batch=   1 total=1000000 time= 10.276s rate=    97314 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 1 --busy --total 1000000 --pin 9,13 --typed
+type=small  mode=typed batch=   1 total=1000000 time= 10.307s rate=    97021 msg/s       1.5 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch=  64 total=5000000 time=  1.073s rate=  4658840 msg/s      71.1 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch=  64 total=5000000 time=  1.050s rate=  4763547 msg/s      72.7 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13
+type=small  mode=any   batch= 512 total=5000000 time=  0.393s rate= 12714888 msg/s     194.0 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 512 --busy --total 5000000 --pin 9,13 --typed
+type=small  mode=typed batch= 512 total=5000000 time=  0.344s rate= 14548685 msg/s     222.0 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big
+type=big4k  mode=any   batch=  64 total=200000 time=  0.183s rate=  1093918 msg/s    4289.8 MB/s
+
+$ /home/dev/github/shm-cpp/build/bench_app 64 --busy --total 200000 --pin 9,13 --big --typed
+type=big4k  mode=typed batch=  64 total=200000 time=  0.117s rate=  1709009 msg/s    6701.9 MB/s
+

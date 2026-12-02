@@ -111,7 +111,7 @@ struct session
     shm::ErrorCode reply(shm::message_view message) noexcept
     {
 #ifdef SHM_ECHO_DECODE_REPLY
-        // Reuse one POD object, just as the legacy decoder reuses its package.
+        // Reuse one POD object across callbacks instead of decoding per message.
         const auto decoded_result = shm::pod_message_codec<AsyncEchoMessage>{}.decode(message.bytes, decoded);
         if (decoded_result != shm::ErrorCode::kOk)
             return decoded_result;

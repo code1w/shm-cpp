@@ -1,45 +1,51 @@
 # SHM 忙轮询接收模式
 
-默认接收方式仍是 eventfd 通知。可在事件循环注册任何 fd、创建 server/client 之前启用忙轮询：
+默认接收方式是 eventfd 通知：读方读空后经 `RingChannel::PrepareWait` 声明睡眠，写方仅在发现读方等待时写一次 eventfd。`io_context` 支持把数据面切换为忙轮询，必须在注册任何连接、定时器或 `post` 之前开启：
 
 ```cpp
-shm::EventLoop loop;
-const auto ec = loop.SetBusyPolling(true); // 默认每256轮检查一次控制fd
+shm::io_context context;
+const auto ec = context.set_busy_polling(true); // 默认每 256 轮 spin 检查一次控制 fd
 if (ec != shm::ErrorCode::kOk) return ec;
-shm::ShmAsyncClient client(&loop);
-// 设置codec、回调并Connect，随后loop.Run()
+shm::acceptor listener(context);
+shm::connection peer(context);
+// open / async_accept / async_connect / start_receive，随后 context.run()
 ```
 
-服务端同样在创建 `ShmServer` 前配置其 `EventLoop`。两端均启用可测试完整忙轮询；也支持只启用一端，与默认异步客户端/服务端或同步客户端互通。配置、注册和连接操作遵循原有单线程调用契约，配置不得与 Run 并发。
+服务端和客户端各自在自己的 `io_context` 上配置。两端均启用可测试完整忙轮询；也支持只启用一端，与默认 eventfd 模式的对端互通。
 
-轮询接收方在连接安装时将共享环的 `reader_wait` 设为已有的 awake 状态，并且不再武装睡眠。发送方沿用原来的 `ShouldNotify` 协议，发现对端 awake 就跳过 eventfd 写入。轮询方直接 Peek/Decode/CommitRead，不读取通知fd。对端若仍使用阻塞接收，其等待标志会正常触发通知。共享内存布局和握手协议均未改变，不引入新的等待状态。
+## 运行机制
 
-事件循环每轮调用存活的轮询条目；默认每256轮以非阻塞 poll 检查 UDS断连、监听socket、握手完成、timerfd和停止fd。`SetBusyPolling(true, N)` 可以配置这个轮数，N必须大于零。轮询条目以通知fd作为生命周期标识，移除和同轮替换沿用墓碑语义；回调收到 `fd=-1, revents=0`，不得尝试读取该fd。轮询回调必须返回 `ErrorCode` 且不得抛异常；非 `kOk` 返回值由 `Run()` 原样返回，退出前清理墓碑并释放运行所有权。
+启用后 `connection_state` 在连接安装时调用 `RingChannel::SetReaderPolling()`，把共享环的 `reader_wait` 置为 awake 且不再武装睡眠；对端沿用 `ShouldNotify` 协议，发现读方 awake 就跳过 eventfd 写入。轮询方直接 Peek / 解析 / CommitRead，不读取通知 fd。共享内存布局和握手协议均未改变。
 
-运行期间，即使没有连接或消息，每个事件循环也会持续占用一个逻辑CPU。应绑定两个不同的物理核心，并保证可信SPSC、有限连接和可控处理量。业务消息回调必须及时返回；控制检查间隔以循环轮数计，不是时间上界，当前无限制排空策略仍可能延后定时器/断连处理。这里没有新增实时性保证。
+`io_context::run` 每轮先执行就绪的完成回调（最多 256 个，避免 handler 互相 `post` 时饿死控制 fd），然后调用 `reactor_.probe()`：对每个已注册连接执行 `drain_stream()`，对连续可读快照解析全部完整帧并直接投递（默认每轮最多 `receive_options::max_messages_per_turn` 条）。若本轮没有分发任何回调、探测无新就绪，且 spin 计数未达到 `control_interval`，则直接进入下一轮；达到计数或出现就绪/完成时，才以 `timeout=0` 调用一次非阻塞 `poll` 检查控制 fd（UDS 断连、监听 socket、握手完成、timerfd、跨线程 `post` 的唤醒 fd），然后分发就绪事件。`set_busy_polling(true, N)` 可以把 N 配置为其他正整数；N 越大控制检查越稀疏，CPU 占用不变，但定时器/断连的最大延迟越大。
 
-“不使用fd通知”仅指稳定运行后的消息通知路径。握手仍创建/传递eventfd，保留UDS生命周期检测，事件循环仍有控制fd及周期性poll系统调用；连接安装前的发送也可能产生一次通知。不应将其描述为完全无fd或完全无系统调用。
+busy 模式下 `drain_stream` 在环空时不调用 `PrepareWait`（否则会把自己标成等待并让对端开始写 eventfd）；若一段快照只含不完整帧且 `write_pos` 未变化，则本轮直接返回 idle，避免死循环。
 
-## 测试程序
+## 代价与边界
+
+- 运行期间，即使没有消息，每个 busy `io_context` 也会持续占用一个逻辑 CPU。应把两端绑定到不同的物理核心，并保证可信 SPSC、有限连接和可控处理量。
+- 业务消息回调必须及时返回；控制检查间隔以循环轮数计，不是时间上界，当前无限制排空策略仍可能延后定时器/断连处理。这里没有新增实时性保证。
+- "不使用 fd 通知"仅指稳定运行后的消息通知路径。握手仍创建/传递 eventfd，保留 UDS 生命周期检测，`io_context` 仍有控制 fd 及周期性 poll 系统调用；连接安装前的发送也可能产生一次通知。不应将其描述为完全无 fd 或完全无系统调用。
+
+## 测试与基准
 
 ```sh
-cmake -S . -B /tmp/shm-busy-poll -DCMAKE_BUILD_TYPE=Release
-cmake --build /tmp/shm-busy-poll --target bench_acceptance test_eventloop test_shm_app -j4
-/tmp/shm-busy-poll/test_eventloop
-/tmp/shm-busy-poll/test_shm_app --busy-server --busy-client
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target test_async_context test_async_connection test_batched_receive test_batched_send \
+                              bench_async_server bench_async_echo -j
+./build/test_async_context     # busy / eventfd 两种模式都跑一遍 run / stop / post / timer
+./build/test_async_connection   # busy / eventfd 两种模式都跑一遍 accept / connect / 背压 / 关闭
 ```
 
-基准双方增加 `--busy-poll 1`，例如在两个终端运行：
+基准双方均开启 busy 轮询（`bench_async_server` 第二参数、`bench_async_echo` 第三参数），例如在两个终端运行：
 
 ```sh
-taskset -c 1 /tmp/shm-busy-poll/bench_acceptance server /tmp/shm-poll-demo.sock --transport shm --bytes 16 --batch 1 --single-type 1 --busy-poll 1
-taskset -c 3 /tmp/shm-busy-poll/bench_acceptance client /tmp/shm-poll-demo.sock --transport shm --bytes 16 --batch 1 --single-type 1 --busy-poll 1 --stride 1 --warmup 1 --seconds 10
+taskset -c 9  build/bench_async_server /tmp/shm-poll-demo.socket 1
+taskset -c 13 build/bench_async_echo /tmp/shm-poll-demo.socket 1 64 10 1   # BUSY=1 BATCH_MAX=64 SECONDS=10 SEED=1
 ```
 
-客户端测量完成自动退出，服务端需发送SIGTERM停止。`--busy-poll 0` 为默认eventfd模式。此选项用于SHM；Socket对照应保留默认模式。
+客户端测量完成自动退出，服务端需发送 SIGTERM/SIGINT 停止。BUSY 参数为 `0` 即为默认 eventfd 模式，按备忘不再测量。
 
 ## 错误码契约
 
-`SetBusyPolling` 返回 `kOk` 或 `kInvalidArgument`（已有注册、正在运行或检查间隔为零）；失败不改变配置。
-
-`AddBusyPollFd` 返回 `kOk`、`kInvalidArgument`（未启用轮询、负fd标识或空函数指针）或 `kNoMemory`。注册使用 `new (std::nothrow)` 存储回调节点，无异常转换逻辑，也不通过 `std::function` 或STL容器分配。传入的可调用对象必须支持不抛异常的复制/移动构造，编译期检查；对象自身在调用注册之前的构造由调用者负责。失败不添加条目。库内客户端将注册错误交给连接失败路径，服务端关闭并移除尚未完成安装的连接。
+`set_busy_polling` 返回 `kOk` 或 `kInvalidArgument`（已有未完成操作、正在运行或检查间隔为零）；失败不改变配置。

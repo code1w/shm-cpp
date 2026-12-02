@@ -345,9 +345,10 @@ static void fragmented_rights()
     CHECK(shm::ValidateNotifyEventfd(result.Get(), nullptr) == E::kOk);
 }
 
-static void legacy_interop()
+static void raw_channel_interop()
 {
-    path name("legacy");
+    path name("raw-channel");
+    static constexpr char message[] = "raw";
     shm::UniqueFd listener;
     CHECK(shm::ListenUnixSocket(name.value, &listener) == E::kOk);
     const auto child = ::fork();
@@ -360,22 +361,21 @@ static void legacy_interop()
         shm::DefaultRingChannel channel;
         CHECK(shm::DefaultRingChannel::CreateRingChannel(peer.Get(), shm::ChannelRole::kServer, &channel) == E::kOk);
         shm::MsgHeader header{};
-        char message[32]{};
+        char payload[32]{};
         while (channel.ReadExact(&header, sizeof(header)))
             ::usleep(100);
-        CHECK(header.len == 7);
-        while (channel.ReadExact(message, header.len))
+        CHECK(header.len == sizeof(message));
+        while (channel.ReadExact(payload, header.len))
             ::usleep(100);
         auto batch = shm::DefaultRingChannel::ChannelBatchWriter{};
         CHECK(channel.StartBatch(&batch) == E::kOk);
-        CHECK(batch.TryWrite(&header, sizeof(header)) == 0 && batch.TryWrite(message, header.len) == 0);
+        CHECK(batch.TryWrite(&header, sizeof(header)) == 0 && batch.TryWrite(payload, header.len) == 0);
         CHECK(batch.Flush() == 2);
         ::_exit(0);
     }
     shm::io_context context;
     shm::connection peer(context);
     bool completed                  = false;
-    static constexpr char message[] = "legacy";
     CHECK(peer.async_connect(shm::endpoint(name.value), [&](E ec) noexcept {
         CHECK(ec == E::kOk);
         CHECK(peer.async_send(shm::buffer(message), [](E result, std::size_t) noexcept { CHECK(result == E::kOk); }) ==
@@ -469,7 +469,7 @@ int main()
     backpressure(true);
     backpressure(false);
     fragmented_rights();
-    legacy_interop();
+    raw_channel_interop();
     wrong_ring_size();
     synchronous_burst();
     CHECK(fds() == before && maps() == mappings);

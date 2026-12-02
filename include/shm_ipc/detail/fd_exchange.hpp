@@ -3,7 +3,7 @@
 #include "../common.hpp"
 
 namespace shm::detail {
-// Same 256-byte tagged SCM_RIGHTS records as the legacy handshake, but every
+// Same 256-byte tagged SCM_RIGHTS records as the RingChannel handshake, but every
 // syscall is nonblocking and partial progress survives a readiness suspension.
 class fd_exchange
 {

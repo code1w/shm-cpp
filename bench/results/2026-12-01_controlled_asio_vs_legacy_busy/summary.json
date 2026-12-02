@@ -1,0 +1,38 @@
+{
+  "batch1-128-busy-legacy-client-legacy-server": {
+    "rpc_s": 2978422.829,
+    "rpc_range": [
+      2960195.358,
+      2987613.383
+    ],
+    "p50_us": 14.208,
+    "p99_us": 25.088
+  },
+  "batch1-128-busy-asio-client-asio-server": {
+    "rpc_s": 3608382.559,
+    "rpc_range": [
+      3533615.856,
+      3617544.074
+    ],
+    "p50_us": 11.904,
+    "p99_us": 20.224
+  },
+  "batch1-128-busy-asio-client-legacy-server": {
+    "rpc_s": 3331884.183,
+    "rpc_range": [
+      3292217.638,
+      3346552.09
+    ],
+    "p50_us": 12.16,
+    "p99_us": 21.248
+  },
+  "batch1-128-busy-legacy-client-asio-server": {
+    "rpc_s": 2931881.126,
+    "rpc_range": [
+      2882546.132,
+      2963285.472
+    ],
+    "p50_us": 14.464,
+    "p99_us": 26.368
+  }
+}
