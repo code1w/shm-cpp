@@ -134,7 +134,7 @@ void RingCopyOut(const char* base, std::size_t phys_r, void* dst, uint32_t len)
  *       每个 BatchWriter 在构造时从共享内存快照 write_pos，
  *       两个活跃实例会向同一物理位置写入并互相覆盖，造成静默的
  *       数据损坏。同理，持有活跃 ChannelBatchWriter 期间不得调用
- *       独立的 Send/SendFrame（它们内部会新建 BatchWriter）。
+ *       独立的 Send（它内部会新建 BatchWriter）。
  *
  * @tparam Capacity 环形缓冲区容量（字节），必须为 2 的幂
  */

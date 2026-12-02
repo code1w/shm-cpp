@@ -28,7 +28,6 @@
 
 #include <cstdint>
 #include <cstring>
-#include <string>
 #include <type_traits>
 
 #include "ring_channel.hpp"
@@ -68,127 +67,6 @@ inline char* EncodeFrame(void* buf, uint32_t buf_size, uint32_t payload_len, uin
     hdr.seq = seq;
     std::memcpy(p, &hdr, kMsgHeaderSize);
     return p + kMsgHeaderSize;
-}
-
-/**
- * @brief 写入 MsgHeader + 由回调写 payload，自动 Flush + notify
- *
- * @tparam Cap      RingChannel 容量
- * @tparam WriteFn  回调类型，签名 void(ChannelBatchWriter &)
- * @param ch            双向环形通道
- * @param payload_len   payload 字节数
- * @param seq           消息序列号
- * @param write_payload 回调，负责向 batch 写入 payload
- * @return 0 成功，-1 缓冲区满、消息过大或回调写入字节数与 payload_len 不符
- *
- * @note 回调中每次 TryWrite 的长度不得超过 RingBuf::kMaxWriteSize。
- *       函数返回前会校验回调实际写入的字节数恰好等于 payload_len；
- *       不匹配时回滚本次写入（未 Flush 的数据对对端不可见），
- *       保证不会发布残缺帧而损坏字节流。
- */
-template <std::size_t Cap, typename WriteFn>
-int SendFrame(RingChannel<Cap>& ch, uint32_t payload_len, uint32_t seq, WriteFn&& write_payload)
-{
-    // 64 位计算避免 kMsgHeaderSize + payload_len 在 uint32 溢出
-    // （溢出后 frame_size 变成小数，会绕过空间检查）
-    const uint64_t frame_size64 = static_cast<uint64_t>(kMsgHeaderSize) + payload_len;
-    if (ch.WritableBytes() < frame_size64)
-    {
-        return -1;
-    }
-    const uint32_t frame_size = static_cast<uint32_t>(frame_size64);  // 已 <= Capacity
-
-    typename RingChannel<Cap>::ChannelBatchWriter batch;
-    if (ch.StartBatch(&batch) != ErrorCode::kOk)
-    {
-        return -1;
-    }
-
-    MsgHeader hdr{};
-    hdr.len = payload_len;
-    hdr.seq = seq;
-    batch.TryWrite(&hdr, kMsgHeaderSize);
-
-    try
-    {
-        write_payload(batch);
-    }
-    catch (...)
-    {
-        // 回调抛异常：丢弃半截写入（未 Flush 不发布），保持字节流完好。
-        // 若放任析构自动 Flush，对端会读到 [头][半截 payload] 的残缺帧，
-        // 并按伪造的 len 消费后续帧的字节，造成永久流错位
-        batch.Cancel();
-        throw;
-    }
-
-    // 防御性校验：回调写入的字节数必须与 payload_len 一致，
-    // 否则回滚（不 Flush，数据未发布），避免帧流损坏
-    if (batch.PendingBytes() != frame_size)
-    {
-        batch.Cancel();
-        return -1;
-    }
-
-    batch.Flush();
-    return 0;
-}
-
-/**
- * @brief 写入 MsgHeader + 由回调写 payload 到批量写入器（不 Flush）
- *
- * @tparam Cap      RingChannel 容量
- * @tparam WriteFn  回调类型，签名 void(ChannelBatchWriter &)
- * @param batch         通道批量写入器
- * @param payload_len   payload 字节数
- * @param seq           消息序列号
- * @param write_payload 回调，负责向 batch 写入 payload
- * @return 0 成功，-1 缓冲区满、消息过大或回调写入字节数与 payload_len 不符
- *
- * @note 与 SendFrame 一样校验写入字节数，不匹配时回滚本帧，
- *       不影响 batch 中此前已写入的其他帧。
- */
-template <std::size_t Cap, typename WriteFn>
-int SendFrameBatch(typename RingChannel<Cap>::ChannelBatchWriter& batch, uint32_t payload_len, uint32_t seq,
-                   WriteFn&& write_payload)
-{
-    // 同 SendFrame：64 位计算避免帧长在 uint32 溢出
-    const uint64_t frame_size64 = static_cast<uint64_t>(kMsgHeaderSize) + payload_len;
-    if (batch.FreeBytes() < frame_size64)
-    {
-        return -1;
-    }
-    const uint32_t frame_size = static_cast<uint32_t>(frame_size64);  // 已 <= Capacity
-
-    const uint64_t before  = batch.PendingBytes();
-    const int before_count = batch.Count();
-
-    MsgHeader hdr{};
-    hdr.len = payload_len;
-    hdr.seq = seq;
-    batch.TryWrite(&hdr, kMsgHeaderSize);
-
-    try
-    {
-        write_payload(batch);
-    }
-    catch (...)
-    {
-        // 回调抛异常：回滚本帧（含字节与计数），不影响 batch 中此前的帧。
-        // 放任析构 Flush 会向对端发布残缺帧，永久破坏字节流（同 SendFrame）
-        batch.RewindTo(before, before_count);
-        throw;
-    }
-
-    // 回滚必须同时恢复字节计数与写入次数计数：一帧由多次
-    // TryWrite 组成（header + 分段 payload），只恢复字节数会
-    // 导致 Count() 虚高、Flush() 返回值失真
-    if (batch.PendingBytes() - before != frame_size)
-    {
-        batch.RewindTo(before, before_count);
-        return -1;
-    }
-    return 0;
 }
 
 // ===========================================================================
@@ -259,15 +137,14 @@ inline bool Decode(const void* buf, uint32_t buf_len, const void** payload, uint
     return true;
 }
 
-// ===========================================================================
-// 通用发送
-// ===========================================================================
-
 /**
- * @brief 编码消息并写入 RingChannel，成功后通知对端
+ * @brief 写入 [MsgHeader][payload] 帧到 RingChannel，成功后通知对端
  *
- * payload 通过单次 TryWrite 写入，payload_len 不得超过
- * RingBuf::kMaxWriteSize（Capacity/2），否则返回 -1 且不写入任何数据。
+ * 帧头与 payload 各经一次 TryWrite 写入（镜像映射下跨环尾也只 1 次 memcpy）。
+ * payload_len 不得超过 RingBuf::kMaxWriteSize（Capacity/2），否则返回 -1 且不写入任何数据。
+ *
+ * @return 0 成功；-1 空间不足、消息过大或 payload 为空指针。失败时未发布的数据
+ *         被 Cancel 丢弃，字节流保持完好。
  */
 template <std::size_t Cap>
 int Send(RingChannel<Cap>& ch, const void* payload, uint32_t payload_len, uint32_t seq)
@@ -276,32 +153,20 @@ int Send(RingChannel<Cap>& ch, const void* payload, uint32_t payload_len, uint32
     {
         return -1;
     }
-    return SendFrame(ch, payload_len, seq, [&](auto& batch) {
-        if (payload_len > 0)
-        {
-            batch.TryWrite(payload, payload_len);
-        }
-    });
-}
-
-/**
- * @brief 编码消息并写入批量写入器（不触发通知，由 Flush 统一通知）
- *
- * payload_len 限制同上单次 Send。
- */
-template <std::size_t Cap>
-int Send(typename RingChannel<Cap>::ChannelBatchWriter& batch, const void* payload, uint32_t payload_len, uint32_t seq)
-{
-    if (payload_len > RingChannel<Cap>::kMaxWriteSize)
+    typename RingChannel<Cap>::ChannelBatchWriter batch;
+    if (ch.StartBatch(&batch) != ErrorCode::kOk)
     {
         return -1;
     }
-    return SendFrameBatch<Cap>(batch, payload_len, seq, [&](auto& b) {
-        if (payload_len > 0)
-        {
-            b.TryWrite(payload, payload_len);
-        }
-    });
+    const MsgHeader header{payload_len, seq};
+    if (batch.TryWrite(&header, kMsgHeaderSize) != 0 ||
+        (payload_len > 0 && batch.TryWrite(payload, payload_len) != 0))
+    {
+        batch.Cancel();
+        return -1;
+    }
+    batch.Flush();
+    return 0;
 }
 
 }  // namespace shm

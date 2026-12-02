@@ -65,7 +65,7 @@ include/shm_ipc/
   ringbuf.hpp         — Lock-free SPSC byte ring buffer (template, all static methods on raw shm pointer)
   common.hpp          — RAII wrappers (UniqueFd, MmapRegion), fd passing (SCM_RIGHTS), memfd/eventfd creation
   ring_channel.hpp    — Bidirectional channel: two RingBufs + memfd creation + fd exchange handshake + eventfd notify
-  codec.hpp           — Frame layer: [MsgHeader 8B][payload] encode/decode, Send/SendFrame helpers, SHM_IPC_REGISTER_POD
+  codec.hpp           — Frame layer: [MsgHeader 8B][payload] Encode/Decode + Send (StartBatch → TryWrite×2 → Flush)
   frame_reader.hpp    — FrameReader: zero-copy stateful stream frame extractor (Peek + CommitRead)
 src/
   async_echo_server.cpp / async_echo_client.cpp — Asio 风格 echo 示例（bench_async_server / bench_decoded_server 由同一服务端源码构建）
@@ -111,9 +111,9 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - 数据区页对齐 + 镜像映射 — `kRingDataOffset=4096`，`RingChannel` 通过 `MmapRegion::MapMirrored` 把数据区连续映射两圈；跨环尾读写单次 memcpy、`Peek` 永远单段。镜像失败时自动退化为普通映射，两段路径保持可用
 - 按需通知（reader_wait）— RingHeader 增加独立缓存行的 `reader_wait`（192B）；读方读空后经 `RingChannel::PrepareWait(seen_write)`（置标志 → seq_cst 栅栏 → 复查 write_pos）声明睡眠，写方 `NotifyPeer` 内 `Ring::ShouldNotify` 仅在读方等待时写一次 eventfd。初值 `kReaderNotifyAlways`，未调用 PrepareWait 的读方（test_codec 等裸通道使用者）行为不变。`connection_state::drain_stream` 已接入；基线 `seen` 必须在读环**之前**取，否则丢唤醒（test_ringbuf_boundary Test 17/18 回归）
 - Ring capacity must be power of 2 (bitmask for physical offset)
-- Max single message = Capacity/2 (guarantees contiguous free space always available); `SendFrameBatch` 分块写入可接近 Capacity，FrameReader 的 -3 上限为 Cap - 8
+- Max single message = Capacity/2 (guarantees contiguous free space always available); `ChannelBatchWriter` 分块写入可接近 Capacity，FrameReader 的 -3 上限为 Cap - 8
 - Pure byte-stream ring buffer — no framing at ringbuf layer; codec layer adds type-tagged frames on top
-- SendFrame/SendFrameBatch 异常安全（历史代码）— write_payload 回调抛异常时 Cancel/RewindTo 回滚未发布写入后重新抛出；放任析构 Flush 会向对端发布半截帧，永久破坏字节流（test_codec Test 15 回归）
+- 库代码不再使用异常 — `codec.hpp::Send` 直接 `StartBatch` + `TryWrite(header)` + `TryWrite(payload)` + `Flush`，任一 TryWrite 失败即 `Cancel()` 返回 -1，不发布半截帧；带回调的 `SendFrame`/`SendFrameBatch` 已删除
 - memfd 创建即封印（F_SEAL_SHRINK|F_SEAL_GROW）— 防恶意对端握手后 ftruncate 缩小文件使接收方读映射越界（SIGBUS）；seal 不影响已建立的可写映射
 - 握手校验对端 memfd 尺寸 — 收到 memfd 后先 fstat 比对 `Ring::kShmSize` 再 mmap；两端 Capacity 不一致或恶意 0 字节 fd 会直接拒绝（`kSizeMismatch`），而不是在环尾访问时 SIGBUS（test_codec Test 16 回归）
 - FrameReader 回退缓冲按需增长 — `BufSize` 仅作初始 reserve，跨环尾的大帧不再因 64KB 固定缓冲被判毒帧丢弃；`-2` 仅表示显式配置的 `MaxBufSize` 上限被超过

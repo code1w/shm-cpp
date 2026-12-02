@@ -12,7 +12,7 @@
 │     应用层 (shm::connection / acceptor / io_context)    │
 ├─────────────────────────────────────────────────────────┤
 │   编解码层 (codec.hpp / frame_reader.hpp)                 │
-│   Send / SendFrame / SendFrameBatch / FrameReader         │
+│   Send / FrameReader                                        │
 ├─────────────────────────────────────────────────────────┤
 │         通道层 (ring_channel.hpp)  RingChannel<Cap>       │
 ├──────────────┬──────────────────────┬───────────────────┤
@@ -654,27 +654,17 @@ SHM_IPC_REGISTER_POD(Heartbeat, 0x48425454)  // "HBTT"
 ### 7.3 发送接口
 
 ```cpp
-// 帧头 + 回调写 payload，自动 Flush + NotifyPeer
-template <std::size_t Cap, typename WriteFn>
-int SendFrame(RingChannel<Cap> &ch, uint32_t payload_len, uint32_t seq, WriteFn &&write_payload);
-
-// 同上，但写入已有的 ChannelBatchWriter，不 Flush，由调用方统一发布
-template <std::size_t Cap, typename WriteFn>
-int SendFrameBatch(typename RingChannel<Cap>::ChannelBatchWriter &batch,
-                   uint32_t payload_len, uint32_t seq, WriteFn &&write_payload);
-
-// 便捷接口：单块 payload（≤ kMaxWriteSize）
+// [MsgHeader][payload] 一帧：StartBatch → TryWrite(header) → TryWrite(payload) → Flush（自动 NotifyPeer）
 template <std::size_t Cap> int Send(RingChannel<Cap> &ch, const void *payload, uint32_t len, uint32_t seq);
-template <std::size_t Cap> int Send(typename RingChannel<Cap>::ChannelBatchWriter &batch, ...);
 ```
 
-返回 `0` 成功，`-1` 缓冲区满、消息过大或回调写入字节数与 `payload_len` 不符。
+返回 `0` 成功，`-1` 空间不足、`len > kMaxWriteSize` 或 `payload` 为空指针。
 
 **安全性**：
 
-- 帧长用 64 位计算，避免 `kMsgHeaderSize + payload_len` 在 `uint32_t` 溢出后绕过空间检查
-- **异常安全**：`write_payload` 回调抛异常时，`SendFrame` 用 `Cancel()`、`SendFrameBatch` 用 `RewindTo()` 回滚未发布的写入后重新抛出。放任析构自动 `Flush` 会把 `[头][半截 payload]` 发布给对端，对端按伪造的 `len` 消费后续帧的字节，造成永久的流错位
-- **长度校验**：回调实际写入的字节数必须恰好等于 `payload_len`，否则回滚并返回 `-1`，不发布残缺帧
+- `payload` 单次 `TryWrite` 写入，`len` 以 `kMaxWriteSize` 为上限，帧长不会溢出
+- 任一 `TryWrite` 失败立即 `Cancel()` 丢弃未发布数据，字节流保持完好，不发布残缺帧
+- 需要自定义 payload 写入方式时直接使用 `StartBatch` + `ChannelBatchWriter`（见 4.7），不再提供回调版 `SendFrame`
 
 ### 7.4 FrameReader — 零拷贝流式读取器
 
@@ -710,14 +700,12 @@ Client 进程                                        Server 进程
 
 1. Send(channel, payload, len, seq)
    │
-   └→ SendFrame
-        │
-        ├→ StartBatch：快照 write_pos [relaxed]、read_pos [acquire]
+   ├→ StartBatch：快照 write_pos [relaxed]、read_pos [acquire]
         │                  ←── 与 Server 的 release 同步
-        ├→ batch.TryWrite(MsgHeader, 8)        本地推进，不触发原子 store
-        ├→ batch.TryWrite(payload, len)        镜像映射下跨环尾也只 1 次 memcpy
-        │
-        └→ batch.Flush()
+   ├→ batch.TryWrite(MsgHeader, 8)        本地推进，不触发原子 store
+   ├→ batch.TryWrite(payload, len)        镜像映射下跨环尾也只 1 次 memcpy
+   │
+   └→ batch.Flush()
              ├ store write_pos [release] ──→ 发布新数据
              └ NotifyPeer()
                   ├ ShouldNotify: fence(seq_cst); 读 reader_wait
@@ -893,7 +881,7 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 | `include/shm_ipc/ringbuf.hpp` | `RingBuf<Cap>` — 无锁 SPSC 字节环、`BatchWriter`、`reader_wait` 按需通知 |
 | `include/shm_ipc/ring_channel.hpp` | `RingChannel<Cap>` — 双向通道封装，fd 握手协议，`ChannelBatchWriter`，`PrepareWait` |
 | `include/shm_ipc/message_header.hpp` | `MsgHeader`、`TypeTag<T>`、`SHM_IPC_REGISTER_POD` |
-| `include/shm_ipc/codec.hpp` | `Encode`/`Decode`, `Send`/`SendFrame`/`SendFrameBatch` |
+| `include/shm_ipc/codec.hpp` | `Encode`/`Decode`, `Send` |
 | `include/shm_ipc/frame_reader.hpp` | `FrameReader` — 零拷贝流式帧提取（Peek + CommitRead） |
 | `src/async_echo_server.cpp` | Asio 风格 echo 服务端（`bench_async_server` / `bench_decoded_server` 同源） |
 | `src/async_echo_client.cpp` | Asio 风格 echo 客户端 |

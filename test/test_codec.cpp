@@ -10,11 +10,9 @@
  * 7. 超大 payload Send 拒绝且不损坏字节流（回归）
  * 8. FrameReader 大帧零拷贝不受回退缓冲区限制（回归）
  * 9. 镜像映射下跨环尾大帧单段零拷贝（MaxBufSize 不参与）
- * 10. SendFrameBatch 回滚同时恢复 Count（回归）
  * 11. 非法帧头长度返回 -3 协议错误而非永久等待（回归）
  * 13. 单帧在任意字节边界切成两段到达，接收方正确拆包（穷尽切分）
  * 14. 多帧字节流被随机大小块切分到达，接收方按序还原全部帧
- * 15. SendFrame 回调抛异常不得发布半截帧（回归）
  * 16. 握手拒绝 Capacity 不一致的对端
  *
  * 使用 fork + socketpair，与 bench_shm.cpp 相同的进程隔离方式。
@@ -29,10 +27,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <random>
-#include <stdexcept>
+#include <string>
 #include <vector>
 #include <poll.h>
-#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -675,74 +672,6 @@ void RunReceiverWrappedLarge(int socket_fd)
 }
 
 // =========================================================================
-// 测试 10（回归）：SendFrameBatch 回滚必须同时恢复 PendingBytes 和 Count
-// =========================================================================
-
-void TestBatchRewindCount()
-{
-    std::printf("--- Test 10: SendFrameBatch rewind restores count ---\n");
-
-    // kMaxWriteSize = 2048
-    void* shm =
-        ::mmap(nullptr, SmallChannel::Ring::kShmSize, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_SHARED, -1, 0);
-    if (shm == MAP_FAILED)
-    {
-        std::perror("mmap");
-        std::abort();
-    }
-    SmallChannel::Ring::Init(shm);
-
-    // 直接构造通道级批量写入器（channel 指针仅用于 Flush 时通知，传 nullptr）
-    SmallChannel::ChannelBatchWriter batch(SmallChannel::Ring::BatchWriter(shm), nullptr);
-
-    char data[2100]{};
-
-    // 第 1 帧：合法帧（header + payload，两次 TryWrite 成功）
-    if (shm::SendFrameBatch<4096>(batch, 100, 1, [&](auto& b) { b.TryWrite(data, 100); }) != 0)
-    {
-        std::fprintf(stderr, "FAIL: frame1 SendFrameBatch\n");
-        std::abort();
-    }
-    const int count_after_frame1 = batch.Count();
-    if (count_after_frame1 != 2)  // header + payload
-    {
-        std::fprintf(stderr, "FAIL: count after frame1 = %d\n", count_after_frame1);
-        std::abort();
-    }
-
-    // 第 2 帧：callback 第一次写成功、第二次写超长失败 → 触发回滚
-    const int rc = shm::SendFrameBatch<4096>(batch, 4 + 2100, 2, [&](auto& b) {
-        b.TryWrite(data, 4);     // 成功
-        b.TryWrite(data, 2100);  // 失败：> kMaxWriteSize(2048)
-    });
-    if (rc != -1)
-    {
-        std::fprintf(stderr, "FAIL: frame2 should be rolled back, rc=%d\n", rc);
-        std::abort();
-    }
-    if (batch.PendingBytes() != shm::kMsgHeaderSize + 100)
-    {
-        std::fprintf(stderr, "FAIL: PendingBytes after rewind = %llu\n",
-                     static_cast<unsigned long long>(batch.PendingBytes()));
-        std::abort();
-    }
-    // 回滚必须恢复 Count：旧实现只减 1，会残留为 3
-    if (batch.Count() != count_after_frame1)
-    {
-        std::fprintf(stderr, "FAIL: Count after rewind = %d, expect %d\n", batch.Count(), count_after_frame1);
-        std::abort();
-    }
-    if (batch.Flush() != count_after_frame1)
-    {
-        std::fprintf(stderr, "FAIL: Flush count\n");
-        std::abort();
-    }
-
-    std::printf("  PASS: rewind restores PendingBytes and Count\n");
-    ::munmap(shm, SmallChannel::Ring::kShmSize);
-}
-
-// =========================================================================
 // 测试 11（回归）：非法帧头长度返回 -3 协议错误而非永久等待
 // =========================================================================
 
@@ -1066,117 +995,6 @@ void RunReceiverStream(int socket_fd)
 }
 
 // =========================================================================
-// 测试 15（回归）：SendFrame 回调抛异常不得发布半截帧
-// =========================================================================
-
-void RunSenderThrow(int socket_fd)
-{
-    auto ch = CreateChannelOrAbort<SmallChannel>(socket_fd, shm::ChannelRole::kServer);
-
-    char body[32] = {};
-    if (shm::Send(ch, body, sizeof(body), 1) != 0)
-    {
-        std::fprintf(stderr, "FAIL: Send normal 1\n");
-        std::abort();
-    }
-
-    // 异常帧：payload_len=100，回调写 50 字节后抛异常。
-    // 修复前：异常展开时 ~ChannelBatchWriter 的 Flush 会把这
-    // [头+半截 payload] 发布进环，接收方字节流永久错位
-    bool threw = false;
-    try
-    {
-        shm::SendFrame(ch, 100, 2, [](SmallChannel::ChannelBatchWriter& batch) {
-            char half[50] = {};
-            batch.TryWrite(half, sizeof(half));
-            throw std::runtime_error("user callback failed mid-payload");
-        });
-    }
-    catch (const std::exception&)
-    {
-        threw = true;
-    }
-    if (!threw)
-    {
-        std::fprintf(stderr, "FAIL: expected exception from SendFrame\n");
-        std::abort();
-    }
-
-    // 异常后字节流必须仍然可用
-    if (shm::Send(ch, body, sizeof(body), 3) != 0)
-    {
-        std::fprintf(stderr, "FAIL: Send normal 2\n");
-        std::abort();
-    }
-
-    char ack = 0;
-    ::read(socket_fd, &ack, 1);  // 等接收方校验完毕
-    ::close(socket_fd);
-    std::_Exit(0);
-}
-
-void RunReceiverThrow(int socket_fd)
-{
-    auto ch       = CreateChannelOrAbort<SmallChannel>(socket_fd, shm::ChannelRole::kClient);
-    const int efd = ch.NotifyReadFd();
-
-    pollfd pfd{};
-    pfd.fd     = efd;
-    pfd.events = POLLIN;
-
-    // 期望恰好两条完整帧：2 * (MsgHeader 8B + payload 32B) = 80 字节。
-    // 若异常路径泄漏半截帧，字节数与第二帧的字段都会对不上
-    const uint32_t kExpectTotal = 2 * (shm::kMsgHeaderSize + 32);
-
-    char buf[256];
-    uint32_t got = 0;
-    while (got < kExpectTotal)
-    {
-        const uint32_t n = ch.TryRead(buf + got, sizeof(buf) - got);
-        if (n > 0)
-        {
-            got += n;
-            continue;
-        }
-        if (::poll(&pfd, 1, 5000) <= 0)
-        {
-            std::fprintf(stderr, "FAIL: poll timeout (got %u bytes)\n", got);
-            std::abort();
-        }
-        SmallChannel::DrainNotify(efd);
-    }
-
-    if (got != kExpectTotal)
-    {
-        std::fprintf(stderr,
-                     "FAIL: stream has %u bytes, expected %u"
-                     " (partial frame leaked)\n",
-                     got, kExpectTotal);
-        std::abort();
-    }
-
-    // 校验两帧字段：len=32、seq 依次为 1 和 3（异常帧不存在）
-    for (int frame = 0; frame < 2; ++frame)
-    {
-        uint32_t len = 0, seq = 0;
-        const char* p = buf + frame * (shm::kMsgHeaderSize + 32);
-        std::memcpy(&len, p, sizeof(len));
-        std::memcpy(&seq, p + sizeof(len), sizeof(seq));
-        if (len != 32 || seq != static_cast<uint32_t>(frame * 2 + 1))
-        {
-            std::fprintf(stderr, "FAIL: frame %d len=%u seq=%u (partial frame leaked)\n", frame, len, seq);
-            std::abort();
-        }
-    }
-
-    std::printf("  PASS: exception in write_payload publishes no partial frame\n");
-
-    char ack = 1;
-    ::write(socket_fd, &ack, 1);
-    ::close(socket_fd);
-}
-
-// =========================================================================
 // 测试 16（回归）：握手必须拒绝 Capacity 不一致的对端，而不是 SIGBUS
 //
 // 两端分别用 RingChannel<4096> / RingChannel<8192>：若不校验对端 memfd
@@ -1288,9 +1106,6 @@ int main()
     RunForkTest("Test 9b: wrapped large frame via dynamic fallback", RunSenderPoison, RunReceiverWrappedLarge);
     std::printf("\n");
 
-    TestBatchRewindCount();
-    std::printf("\n");
-
     RunForkTest("Test 11: impossible frame length rejected (-3)", RunSenderBadLen, RunReceiverBadLen);
     std::printf("\n");
 
@@ -1302,8 +1117,6 @@ int main()
 
     RunForkTest("Test 14: random-chunk stream reassembly", RunSenderStream, RunReceiverStream);
     std::printf("\n");
-
-    RunForkTest("Test 15: SendFrame exception publishes no partial frame", RunSenderThrow, RunReceiverThrow);
 
     std::printf("\n=== TEST PASSED ===\n");
     return 0;
