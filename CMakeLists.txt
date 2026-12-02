@@ -56,12 +56,6 @@ foreach(t test_codec test_ringbuf_wrap test_ringbuf_boundary)
     target_compile_options(${t} PRIVATE -UNDEBUG)
 endforeach()
 
-add_executable(socket_server src/socket_server.cpp)
-target_link_libraries(socket_server PRIVATE shm_ipc)
-
-add_executable(socket_client src/socket_client.cpp)
-target_link_libraries(socket_client PRIVATE shm_ipc)
-
 # --- Protobuf（本地安装到 3rd/protobuf） ---
 set(PROTOBUF_ROOT ${CMAKE_SOURCE_DIR}/3rd/protobuf)
 list(APPEND CMAKE_PREFIX_PATH ${PROTOBUF_ROOT})

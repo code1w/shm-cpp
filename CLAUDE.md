@@ -14,7 +14,7 @@ cmake .. -DCMAKE_BUILD_TYPE=Release
 make -j$(nproc)
 ```
 
-Produces: `async_echo_server`, `async_echo_client`, `socket_server`, `socket_client`, `bench_async_server`, `bench_async_echo`, `bench_decoded_server`, `bench_shm`, `bench_socket`, `bench_batch`, `bench_codec`, and the `test_*` targets listed below (plus `test_proto_codec`, `test_proto_wrap`, `test_async_protobuf`, `test_batched_send_protobuf` when protobuf is found under `3rd/protobuf`). `./build.sh --test` configures, builds and runs the whole suite.
+Produces: `async_echo_server`, `async_echo_client`, `bench_async_server`, `bench_async_echo`, `bench_decoded_server`, `bench_shm`, `bench_socket`, `bench_batch`, `bench_codec`, and the `test_*` targets listed below (plus `test_proto_codec`, `test_proto_wrap`, `test_async_protobuf`, `test_batched_send_protobuf` when protobuf is found under `3rd/protobuf`). `./build.sh --test` configures, builds and runs the whole suite.
 
 ## Run Tests
 
@@ -71,10 +71,8 @@ include/shm_ipc/
   pod_codec.hpp       — PodCodec<T>: POD messages, payload = [tag u32][T bytes], tag verified on receive
   proto_codec.hpp     — ProtoCodec<T>: protobuf messages, payload = [type_name_len u16][type_name][pb bytes]
   messages.hpp        — Application-layer POD message definitions (Heartbeat, ClientMsg)
-  bench_common.hpp    — bench 共用的 ring 参数与辅助
 src/
   async_echo_server.cpp / async_echo_client.cpp — Asio 风格 echo 示例（bench_async_server / bench_decoded_server 由同一服务端源码构建）
-  socket_server.cpp / socket_client.cpp         — 同协议 Unix socket 对照
 ```
 
 Namespace: `shm` (headers live in `include/shm_ipc/`). Default ring capacity: 8MB (template parameter).

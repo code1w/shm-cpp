@@ -48,7 +48,7 @@ cmake .. -DCMAKE_BUILD_TYPE=Release
 make -j$(nproc)
 ```
 
-生成示例 `async_echo_server` / `async_echo_client`、`socket_server` / `socket_client`，基准 `bench_async_server` / `bench_async_echo` / `bench_shm` / `bench_socket` / `bench_batch` / `bench_codec`，以及 `test_*` 测试程序（找到 `3rd/protobuf` 时额外生成 proto 相关目标）。`./build.sh` 一键构建，`./build.sh --test` 构建并运行全部测试。
+生成示例 `async_echo_server` / `async_echo_client`，基准 `bench_async_server` / `bench_async_echo` / `bench_shm` / `bench_socket` / `bench_batch` / `bench_codec`，以及 `test_*` 测试程序（找到 `3rd/protobuf` 时额外生成 proto 相关目标）。`./build.sh` 一键构建，`./build.sh --test` 构建并运行全部测试。
 
 ## 通道版本与边界保证
 
@@ -80,7 +80,7 @@ make -j$(nproc)
 ./build/async_echo_client /tmp/shm-async-echo.socket 10000
 ```
 
-客户端发送带序号的 POD 消息，服务端原样回显，客户端校验后打印 `completed N echo RPCs`。`socket_server` / `socket_client` 是同一协议的 Unix socket 对照实现。
+客户端发送带序号的 POD 消息，服务端原样回显，客户端校验后打印 `completed N echo RPCs`。
 
 ## 项目结构
 
@@ -96,7 +96,7 @@ shm-cpp/
 │   ├── ringbuf.hpp           # 字节环形缓冲区（变长消息，模板化容量）
 │   ├── codec.hpp / frame_reader.hpp / pod_codec.hpp / proto_codec.hpp   # 帧层
 │   └── common.hpp            # RAII 封装 (UniqueFd, MmapRegion) 和 fd 传递工具
-├── src/                      # async_echo_server / async_echo_client / socket_server / socket_client
+├── src/                      # async_echo_server / async_echo_client
 ├── bench/                    # 基准程序与归档结果
 └── test/                     # assert 风格测试，无测试框架
 ```

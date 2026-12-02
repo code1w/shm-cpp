@@ -916,7 +916,6 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 | `include/shm_ipc/messages.hpp` | `Heartbeat`, `ClientMsg` 应用层 POD 消息定义 |
 | `src/async_echo_server.cpp` | Asio 风格 echo 服务端（`bench_async_server` / `bench_decoded_server` 同源） |
 | `src/async_echo_client.cpp` | Asio 风格 echo 客户端 |
-| `src/socket_server.cpp` / `src/socket_client.cpp` | 同协议 Unix socket 对照 |
 | `bench/bench_shm.cpp` | fork + socketpair 裸 ring 回声延迟基准 |
 | `bench/bench_async_echo.cpp` | Asio 风格 1KiB 随机 batch 基准客户端 |
 
