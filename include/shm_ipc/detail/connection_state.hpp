@@ -15,6 +15,7 @@ struct connect_operation : async_operation
     connect_operation* accept_next                       = nullptr;
     void* acceptor_owner                                 = nullptr;
     void (*detach_acceptor)(connect_operation*) noexcept = nullptr;
+    std::chrono::milliseconds handshake_timeout{};  // acceptor side; the client passes its budget directly
     explicit connect_operation(connection_state& s) noexcept;
     ~connect_operation();
 };
@@ -118,6 +119,8 @@ struct connection_state
     ErrorCode begin_handshake(UniqueFd fd, ChannelRole role, std::chrono::milliseconds budget,
                               bool connect_pending = false) noexcept
     {
+        if (budget.count() <= 0)
+            return ErrorCode::kInvalidArgument;
         socket                 = std::move(fd);
         side                   = role;
         stage                  = 0;
@@ -519,7 +522,6 @@ struct connection_state
     stream_operation* streaming   = nullptr;
     bool stream_paused = false, draining_stream = false;
     ChannelRole side = ChannelRole::kClient;
-    std::chrono::milliseconds accept_budget{5000};
     unsigned stage = 0;
     fd_exchange exchange;
     uint32_t sequence = 0, pending_commit = 0;

@@ -1,6 +1,6 @@
 # RingChannel 技术文档
 
-当前通知后端为非阻塞 eventfd，已放弃 socketpair 通知方案。fd 通过 SCM_RIGHTS 共享，双方必须保持 O_NONBLOCK，不得修改共享阻塞属性；握手时验证类型与非阻塞属性。DrainNotify 一次读取合并计数，该计数不等于消息数量。`shm::connection` 的接收路径对每段连续快照读取到环空或不完整消息，默认每轮最多投递 256 条后让出 `io_context`；WakeReader 作为显式本地唤醒接口保留。
+当前通知后端为非阻塞 eventfd，已放弃 socketpair 通知方案。fd 通过 SCM_RIGHTS 共享，双方必须保持 O_NONBLOCK，不得修改共享阻塞属性；握手时验证类型与非阻塞属性。DrainNotify 一次读取合并计数，该计数不等于消息数量。`shm::connection` 的接收路径对每段连续快照读取到环空或不完整消息，默认每轮最多投递 256 条后让出 `io_context`。
 
 
 ## 1. 架构总览

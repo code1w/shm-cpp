@@ -107,7 +107,7 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - `io_context::run` 互斥 — 已在运行时再次调用返回 `kInvalidArgument`；无剩余 work 时自动退出，`restart()` 后可再次 `run`
 - 连接生命周期 — 未完成操作钉住 `connection_state`；`close()`/析构取消等待中的操作且不调用应用回调；消息回调内可 `try_send`/`pause_receive`/`stop_receive`/`close`，不得重入接收或替换当前订阅；回调返回 `kWouldBlock` 时帧不被消费并进入暂停，需 `resume_receive()`
 - 公共 API 不抛显式异常 — 失败返回 `shm::ErrorCode`（`error.hpp`），系统调用 errno 通过可选的 `int* sys_errno` 出参返回；对象生产接口统一用出参（`CreateRingChannel`/`StartBatch`/`CreateMemfd`/`CreateEventfd`/`ListenUnixSocket`/`ConnectUnixSocket`/`fd_exchange::send`/`receive`）
-- `UriToPath` 返回 `std::string_view` — 握手路径不再分配 `std::string`；unlink 走栈缓冲 `UnlinkUnixSocket`
+- `UriToPath` 返回 `std::string_view` — 握手路径不再分配 `std::string`；`endpoint` 把路径存在栈上 `sockaddr_un::sun_path`，`acceptor::cleanup_path` 直接 unlink 该缓冲
 - 数据区页对齐 + 镜像映射 — `kRingDataOffset=4096`，`RingChannel` 通过 `MmapRegion::MapMirrored` 把数据区连续映射两圈；跨环尾读写单次 memcpy、`Peek` 永远单段。镜像失败时自动退化为普通映射，两段路径保持可用
 - 按需通知（reader_wait）— RingHeader 增加独立缓存行的 `reader_wait`（192B）；读方读空后经 `RingChannel::PrepareWait(seen_write)`（置标志 → seq_cst 栅栏 → 复查 write_pos）声明睡眠，写方 `NotifyPeer` 内 `Ring::ShouldNotify` 仅在读方等待时写一次 eventfd。初值 `kReaderNotifyAlways`，未调用 PrepareWait 的读方（test_codec 等裸通道使用者）行为不变。`connection_state::drain_stream` 已接入；基线 `seen` 必须在读环**之前**取，否则丢唤醒（test_ringbuf_boundary Test 17/18 回归）
 - Ring capacity must be power of 2 (bitmask for physical offset)

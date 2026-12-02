@@ -23,7 +23,6 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
-#include <memory>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -34,39 +33,6 @@
 #include "error.hpp"
 
 namespace shm {
-
-inline constexpr const char* kDefaultSocketPath = "/tmp/fd-pass.socket";
-
-namespace detail {
-
-// 回调更新只替换槽位；调用期间持有原实例，保留 mutable 捕获的状态。
-// 分发时仅复制 shared_ptr，不复制 std::function，也不进行额外分配。
-template <typename Callback>
-class StableCallback
-{
- public:
-    StableCallback& operator=(Callback callback)
-    {
-        std::shared_ptr<Callback> next;
-        if (callback) next = std::make_shared<Callback>(std::move(callback));
-        callback_ = std::move(next);
-        return *this;
-    }
-    explicit operator bool() const noexcept { return static_cast<bool>(callback_); }
-    Callback Copy() const { return callback_ ? *callback_ : Callback{}; }
-
-    template <typename... Args>
-    decltype(auto) operator()(Args&&... args) const
-    {
-        auto active = callback_;
-        return (*active)(std::forward<Args>(args)...);
-    }
-
- private:
-    std::shared_ptr<Callback> callback_;
-};
-
-} // namespace detail
 
 // memfd seal 常量：glibc 2.17 等老版本的 <fcntl.h> 未定义，而
 // <linux/fcntl.h> 与其 struct flock 定义冲突，故直接使用内核 UAPI 固定值
@@ -148,11 +114,9 @@ class MmapRegion
     MmapRegion(MmapRegion&& o) noexcept
         : addr_(std::exchange(o.addr_, MAP_FAILED)),
           size_(o.size_),
-          mirrored_(o.mirrored_),
-          data_offset_(o.data_offset_)
+          mirrored_(o.mirrored_)
     {
-        o.mirrored_    = false;
-        o.data_offset_ = 0;
+        o.mirrored_ = false;
     }
     MmapRegion& operator=(MmapRegion&& o) noexcept
     {
@@ -165,9 +129,7 @@ class MmapRegion
             addr_          = std::exchange(o.addr_, MAP_FAILED);
             size_          = std::exchange(o.size_, 0);
             mirrored_      = o.mirrored_;
-            data_offset_   = o.data_offset_;
             o.mirrored_    = false;
-            o.data_offset_ = 0;
         }
         return *this;
     }
@@ -202,7 +164,6 @@ class MmapRegion
         addr_        = addr;
         size_        = size;
         mirrored_    = false;
-        data_offset_ = 0;
         return ErrorCode::kOk;
     }
 
@@ -266,10 +227,9 @@ class MmapRegion
         {
             ::munmap(addr_, size_);
         }
-        addr_        = base;
-        size_        = reserve;
-        mirrored_    = true;
-        data_offset_ = data_offset;
+        addr_     = base;
+        size_     = reserve;
+        mirrored_ = true;
         return ErrorCode::kOk;
     }
 
@@ -289,19 +249,12 @@ class MmapRegion
     {
         return mirrored_;
     }
-    /// @brief 数据区起始指针（仅镜像映射有效）
-    [[nodiscard]]
-    char* DataBase() const noexcept
-    {
-        return static_cast<char*>(addr_) + data_offset_;
-    }
     explicit operator bool() const noexcept { return addr_ != MAP_FAILED; }
 
  private:
     void* addr_              = MAP_FAILED;  ///< mmap 起始地址（镜像时为 VA 预留起点）
     std::size_t size_        = 0;           ///< munmap 长度（镜像时为 VA 预留长度）
     bool mirrored_           = false;       ///< 数据区是否两圈镜像
-    std::size_t data_offset_ = 0;           ///< 数据区在文件中的偏移
 };
 
 // ---------------------------------------------------------------------------
@@ -696,20 +649,6 @@ inline ErrorCode ConnectUnixSocket(std::string_view path, UniqueFd* out, int* sy
 
     *out = std::move(sfd);
     return ErrorCode::kOk;
-}
-
-/**
- * @brief 删除 Unix socket 路径（栈缓冲拷贝，不分配内存）
- * @return true 成功或路径本就不存在；false 路径非法或 unlink 失败
- */
-inline bool UnlinkUnixSocket(std::string_view path) noexcept
-{
-    char cpath[sizeof(sockaddr_un::sun_path)];
-    if (!CopyUnixPath(path, cpath, sizeof(cpath)))
-    {
-        return false;
-    }
-    return ::unlink(cpath) == 0 || errno == ENOENT;
 }
 
 }  // namespace shm

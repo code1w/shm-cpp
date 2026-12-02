@@ -54,7 +54,7 @@ make -j$(nproc)
 
 通道通知使用非阻塞 eventfd（`EFD_NONBLOCK | EFD_CLOEXEC`），握手标签为 `kEventfd`。已放弃 Unix datagram socketpair 通知方案；使用该方案的旧客户端和服务端需要同步升级。`NotifyReadFd()` 用于 poll，`RingChannel::DrainNotify()` 一次读取合并计数，返回值不能视为消息数。
 
-共享 eventfd 通过 SCM_RIGHTS 传递，两端共享其 file status flags。通信双方必须保持 `O_NONBLOCK`，不得通过 `F_SETFL` 清除该属性；握手只校验当时的属性，不提供握手后对端改属性的隔离。此版本采用遵守协议的可信对端模型。`shm::connection` 的接收路径对每段连续可读快照解析全部完整帧，默认每轮最多投递 `receive_options::max_messages_per_turn`（256）条消息后把控制权交回 `io_context`，0 表示读到环空；`reader_wait` 按需通知继续保留，busy 轮询模式下读方不睡眠。`RingChannel::WakeReader()` 仅作为显式本地唤醒接口。
+共享 eventfd 通过 SCM_RIGHTS 传递，两端共享其 file status flags。通信双方必须保持 `O_NONBLOCK`，不得通过 `F_SETFL` 清除该属性；握手只校验当时的属性，不提供握手后对端改属性的隔离。此版本采用遵守协议的可信对端模型。`shm::connection` 的接收路径对每段连续可读快照解析全部完整帧，默认每轮最多投递 `receive_options::max_messages_per_turn`（256）条消息后把控制权交回 `io_context`，0 表示读到环空；`reader_wait` 按需通知继续保留，busy 轮询模式下读方不睡眠。
 
 握手由 `acceptor::async_accept` / `connection::async_connect` 发起，每条连接独立执行并受 `connection_options::handshake_timeout`（默认 5 秒）约束；`close` / `cancel` / 析构会取消在途操作而不调用应用回调。定时器由 `steady_timer` 封装非阻塞 timerfd，业务回调只收到 `ErrorCode`，不接触 fd。
 

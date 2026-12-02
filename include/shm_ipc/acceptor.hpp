@@ -123,7 +123,7 @@ class acceptor
         };
         op->accept_next            = pending_;
         pending_                   = op;
-        peer.state_->accept_budget = options.handshake_timeout;
+        op->handshake_timeout      = options.handshake_timeout;
         peer.state_->connecting    = op;
         watch_.events              = POLLIN;
         context_.begin_operation();
@@ -149,7 +149,7 @@ class acceptor
                 state->close(ErrnoToErrorCode(errno));
                 continue;
             }
-            const auto ec = state->begin_handshake(UniqueFd(fd), ChannelRole::kServer, state->accept_budget);
+            const auto ec = state->begin_handshake(UniqueFd(fd), ChannelRole::kServer, op->handshake_timeout);
             if (ec != ErrorCode::kOk)
                 state->close(ec);
         }

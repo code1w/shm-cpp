@@ -129,12 +129,10 @@ class reactor
 
     bool wake_ready() const noexcept { return pollfds_[count_ - 1].revents != 0; }
 
-    void dispatch(const bool* stop = nullptr) noexcept
+    void dispatch() noexcept
     {
         for (std::size_t i = 0; i + 1 < count_; ++i)
         {
-            if (stop && *stop)
-                break;
             if (!pollfds_[i].revents)
                 continue;
             auto* w = find(identities_[i]);

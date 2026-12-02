@@ -445,15 +445,6 @@ class RingChannel
         } while (r < 0 && errno == EINTR);
     }
 
-    /** @brief 主动唤醒本地读方，供上层显式安排再次读取。 */
-    void WakeReader() const noexcept
-    {
-        if (!notify_read_fd_) return;
-        const uint64_t one = 1;
-        while (::write(notify_read_fd_.Get(), &one, sizeof(one)) < 0 && errno == EINTR) {}
-        // EAGAIN 表示 eventfd 计数饱和，本地 fd 已可读，无需再次写入。
-    }
-
     /**
      * @brief 读方：睡眠（回到 poll / 阻塞等待）前调用，声明需要被唤醒
      *
@@ -508,13 +499,6 @@ class RingChannel
 
     /// @brief 单次写入最大字节数
     static constexpr std::size_t kMaxWriteSize = Ring::kMaxWriteSize;
-
-    /// @brief 写环数据区是否启用镜像映射（可单次跨尾拷贝）
-    [[nodiscard]]
-    bool WriteMirrored() const noexcept
-    {
-        return write_region_.Mirrored();
-    }
 
     /// @brief 读环数据区是否启用镜像映射（Peek 永远单段）
     [[nodiscard]]
