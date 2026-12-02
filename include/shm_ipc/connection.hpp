@@ -295,18 +295,8 @@ class connection
     {
         if (!input.data && input.size)
             return ErrorCode::kInvalidArgument;
-        struct raw_codec
-        {
-            std::size_t encoded_size(const const_buffer& b) const noexcept { return b.size; }
-            ErrorCode encode(const const_buffer& b, mutable_buffer out) const noexcept
-            {
-                if (b.size)
-                    std::memcpy(out.data, b.data, b.size);
-                return ErrorCode::kOk;
-            }
-        };
         // The descriptor is copied; the underlying bytes are borrowed until completion.
-        return start_send(raw_codec{}, input, std::forward<F>(handler));
+        return start_send(raw_message_codec{}, input, std::forward<F>(handler));
     }
 
     template <class T, class F>
@@ -336,34 +326,8 @@ class connection
     [[nodiscard]]
     ErrorCode try_send_message(Codec codec, const T& input) noexcept
     {
-        static_assert(noexcept(codec.encoded_size(input))&& noexcept(codec.encode(input, mutable_buffer{})),
-                      "codec operations must be noexcept");
-        if (!is_open())
-            return state_ && state_->closed ? state_->terminal : ErrorCode::kNotInitialized;
-        if (state_->writing)
-            return ErrorCode::kWouldBlock;
-        const auto length = codec.encoded_size(input);
-        if (length > DefaultRingChannel::kMaxWriteSize - sizeof(MsgHeader))
-            return ErrorCode::kInvalidArgument;
-        struct operation : detail::write_operation
-        {
-            Codec& codec;
-            const T& input;
-            operation(detail::connection_state& state, std::size_t size, Codec& c, const T& message) noexcept
-                : detail::write_operation(state, size), codec(c), input(message)
-            {
-                encode = [](detail::write_operation* p, mutable_buffer out) noexcept {
-                    auto* op = static_cast<operation*>(p);
-                    return op->codec.encode(op->input, out);
-                };
-            }
-        } op(*state_, length, codec, input);
-        state_->writing = &op;
-        const auto ec   = state_->send_frame();
-        state_->writing = nullptr;
-        if (ec != ErrorCode::kOk && ec != ErrorCode::kWouldBlock && ec != ErrorCode::kNoMemory)
-            state_->close(ec);
-        return ec;
+        std::size_t committed = 0;
+        return try_send_messages_impl<T>(codec, 1, [&input](std::size_t) noexcept { return &input; }, committed);
     }
     // Synchronous, owner-thread batch send. Inputs are borrowed only for this
     // call; codecs must not reenter connection/context management. The complete
@@ -410,17 +374,7 @@ class connection
     {
         if (!input.data && input.size)
             return ErrorCode::kInvalidArgument;
-        struct raw_codec
-        {
-            std::size_t encoded_size(const const_buffer& b) const noexcept { return b.size; }
-            ErrorCode encode(const const_buffer& b, mutable_buffer out) const noexcept
-            {
-                if (b.size)
-                    std::memcpy(out.data, b.data, b.size);
-                return ErrorCode::kOk;
-            }
-        };
-        return try_send_message(raw_codec{}, input);
+        return try_send_message(raw_message_codec{}, input);
     }
 
  private:

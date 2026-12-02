@@ -51,5 +51,17 @@ struct protobuf_message_codec
                                                                                     : ErrorCode::kProtocol;
     }
 };
+
+// Frames carry the caller's bytes unchanged (connection::async_send / try_send).
+struct raw_message_codec
+{
+    std::size_t encoded_size(const const_buffer& bytes) const noexcept { return bytes.size; }
+    ErrorCode encode(const const_buffer& bytes, mutable_buffer output) const noexcept
+    {
+        if (bytes.size)
+            std::memcpy(output.data, bytes.data, bytes.size);
+        return ErrorCode::kOk;
+    }
+};
 }  // namespace shm
 #endif

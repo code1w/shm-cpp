@@ -334,7 +334,7 @@ struct connection_state
             const auto* bytes        = static_cast<const char*>(first);
             if (second_size)
             {
-                const auto ec = reserve_fallback(available);
+                const auto ec = reserve(fallback, fallback_size, available);
                 if (ec != ErrorCode::kOk)
                 {
                     close(ec);
@@ -433,7 +433,7 @@ struct connection_state
                 payload = static_cast<const char*>(first) + sizeof(header);
             else
             {
-                const auto ec = reserve_fallback(header.len);
+                const auto ec = reserve(fallback, fallback_size, header.len);
                 if (ec != ErrorCode::kOk)
                     return ec;
                 copy_segments(first, first_size, second, sizeof(header), fallback, header.len);
@@ -445,140 +445,29 @@ struct connection_state
         return ErrorCode::kOk;
     }
 
+    // Synchronous batch send. One stack operation pins the mapping for the whole
+    // batch and blocks overlapping sends; `queued` keeps close() from completing it.
     template <class Codec, class Getter>
     ErrorCode send_frames(Codec& codec, std::size_t count, Getter get, std::size_t& committed) noexcept
     {
-        // One stack operation pins the mapping for the entire batch and blocks
-        // overlapping sends. Its destruction follows the writer's destruction.
         write_operation operation(*this, 0);
+        operation.queued = true;
         writing          = &operation;
-        auto batch       = access::start_write(channel);
-        ErrorCode result = ErrorCode::kOk;
-        std::size_t done = 0;
-        bool corrupt     = false;
-        while (done < count)
-        {
-            const auto* message = get(done);
-            if (!message)
-            {
-                result = ErrorCode::kInvalidArgument;
-                break;
-            }
-            const auto length = codec.encoded_size(*message);
-            if (length > DefaultRingChannel::kMaxWriteSize - sizeof(MsgHeader))
-            {
-                result = ErrorCode::kInvalidArgument;
-                break;
-            }
-            const auto size = static_cast<uint32_t>(sizeof(MsgHeader) + length);
-            if (batch.FreeBytes() < size)
-            {
-                result = ErrorCode::kWouldBlock;
-                break;
-            }
-            const auto pending = batch.PendingBytes();
-            const auto writes  = batch.Count();
-            const MsgHeader header{static_cast<uint32_t>(length), sequence + static_cast<uint32_t>(done)};
-            auto* direct = batch.Reserve(size);
-            if (direct)
-            {
-                std::memcpy(direct, &header, sizeof(header));
-                result = codec.encode(*message, {direct + sizeof(header), length});
-                if (result == ErrorCode::kOk)
-                    batch.CommitReserve(size);
-            }
-            else
-            {
-                // Ordinary mappings need staging only for frames crossing the
-                // ring tail. Mirrored mappings encode all frames directly.
-                result = reserve_write_buffer(length);
-                if (result == ErrorCode::kOk)
-                    result = codec.encode(*message, {write_buffer, length});
-                if (result == ErrorCode::kOk &&
-                    (batch.TryWrite(&header, sizeof(header)) != 0 ||
-                     (length && batch.TryWrite(write_buffer, static_cast<uint32_t>(length)) != 0)))
-                    result = ErrorCode::kWouldBlock;
-            }
-            if (result == ErrorCode::kOk && batch.PendingBytes() != pending + size)
-            {
-                result  = ErrorCode::kProtocol;
-                corrupt = true;
-            }
-            if (result != ErrorCode::kOk)
-            {
-                // Preserve complete earlier frames; discard only this frame.
-                batch.RewindTo(pending, writes);
-                break;
-            }
-            ++done;
-        }
-        if (done)
-        {
-            batch.Flush();
-            sequence += static_cast<uint32_t>(done);
-            committed = done;
-        }
-        else
-            batch.Cancel();
-        writing = nullptr;
-        if (done)
-        {
-            const auto notified = access::notify(channel);
-            if (notified != ErrorCode::kOk)
-            {
-                close(notified);
-                return notified;
-            }
-        }
-        if (corrupt)
-            close(result);
-        return result;
+        const auto ec    = publish(codec, count, get, committed);
+        writing          = nullptr;
+        return ec;
     }
 
+    // Publishes the frame staged in `writing`; progress() completes the operation.
     ErrorCode send_frame() noexcept
     {
-        const uint32_t size = static_cast<uint32_t>(sizeof(MsgHeader) + writing->size);
-        auto batch          = access::start_write(channel);
-        if (batch.FreeBytes() < size)
+        struct staged_codec
         {
-            batch.Cancel();
-            return ErrorCode::kWouldBlock;
-        }
-        const MsgHeader header{static_cast<uint32_t>(writing->size), sequence};
-        auto* direct = batch.Reserve(size);
-        ErrorCode ec;
-        if (direct)
-        {
-            std::memcpy(direct, &header, sizeof(header));
-            ec = writing->encode(writing, {direct + sizeof(header), writing->size});
-            if (ec == ErrorCode::kOk)
-                batch.CommitReserve(size);
-        }
-        else
-        {
-            ec = reserve_write_buffer(writing->size);
-            if (ec == ErrorCode::kOk)
-                ec = writing->encode(writing, {write_buffer, writing->size});
-            if (ec == ErrorCode::kOk)
-            {
-                if (batch.TryWrite(&header, sizeof(header)) != 0 ||
-                    (writing->size && batch.TryWrite(write_buffer, static_cast<uint32_t>(writing->size)) != 0))
-                    ec = ErrorCode::kWouldBlock;
-            }
-        }
-        if (ec != ErrorCode::kOk)
-        {
-            batch.Cancel();
-            return ec;
-        }
-        if (batch.PendingBytes() != size)
-        {
-            batch.Cancel();
-            return ErrorCode::kProtocol;
-        }
-        batch.Flush();
-        ++sequence;
-        return access::notify(channel);
+            std::size_t encoded_size(const write_operation& op) const noexcept { return op.size; }
+            ErrorCode encode(write_operation& op, mutable_buffer out) const noexcept { return op.encode(&op, out); }
+        } codec;
+        std::size_t committed = 0;
+        return publish(codec, 1, [this](std::size_t) noexcept { return writing; }, committed);
     }
 
     void commit_previous() noexcept
@@ -644,28 +533,97 @@ struct connection_state
     {
         return (side == ChannelRole::kClient ? stage < 2 : stage >= 2) ? POLLOUT : POLLIN;
     }
-    ErrorCode reserve_fallback(std::size_t length) noexcept
+    // Encodes frames [0, count) through one batch writer and publishes the complete
+    // prefix with a single flush and notification. Size and codec errors leave the
+    // stream usable; a pending-byte mismatch or a failed notification closes it.
+    template <class Codec, class Getter>
+    ErrorCode publish(Codec& codec, std::size_t count, Getter get, std::size_t& committed) noexcept
     {
-        if (fallback_size >= length)
-            return ErrorCode::kOk;
-        auto* memory = new (std::nothrow) char[length];
-        if (!memory)
-            return ErrorCode::kNoMemory;
-        delete[] fallback;
-        fallback      = memory;
-        fallback_size = length;
-        return ErrorCode::kOk;
+        auto batch       = access::start_write(channel);
+        ErrorCode result = ErrorCode::kOk;
+        std::size_t done = 0;
+        bool corrupt     = false;
+        while (done < count)
+        {
+            auto* message = get(done);
+            if (!message)
+            {
+                result = ErrorCode::kInvalidArgument;
+                break;
+            }
+            const auto length = codec.encoded_size(*message);
+            if (length > DefaultRingChannel::kMaxWriteSize - sizeof(MsgHeader))
+            {
+                result = ErrorCode::kInvalidArgument;
+                break;
+            }
+            const auto size = static_cast<uint32_t>(sizeof(MsgHeader) + length);
+            if (batch.FreeBytes() < size)
+            {
+                result = ErrorCode::kWouldBlock;
+                break;
+            }
+            const auto pending = batch.PendingBytes();
+            const auto writes  = batch.Count();
+            const MsgHeader header{static_cast<uint32_t>(length), sequence + static_cast<uint32_t>(done)};
+            auto* direct = batch.Reserve(size);
+            if (direct)
+            {
+                std::memcpy(direct, &header, sizeof(header));
+                result = codec.encode(*message, {direct + sizeof(header), length});
+                if (result == ErrorCode::kOk)
+                    batch.CommitReserve(size);
+            }
+            else
+            {
+                // Ordinary mappings need staging only for frames crossing the
+                // ring tail. Mirrored mappings encode all frames directly.
+                result = reserve(write_buffer, write_buffer_size, length);
+                if (result == ErrorCode::kOk)
+                    result = codec.encode(*message, {write_buffer, length});
+                if (result == ErrorCode::kOk &&
+                    (batch.TryWrite(&header, sizeof(header)) != 0 ||
+                     (length && batch.TryWrite(write_buffer, static_cast<uint32_t>(length)) != 0)))
+                    result = ErrorCode::kWouldBlock;
+            }
+            if (result == ErrorCode::kOk && batch.PendingBytes() != pending + size)
+            {
+                result  = ErrorCode::kProtocol;
+                corrupt = true;
+            }
+            if (result != ErrorCode::kOk)
+            {
+                // Preserve complete earlier frames; discard only this frame.
+                batch.RewindTo(pending, writes);
+                break;
+            }
+            ++done;
+        }
+        committed = done;
+        if (!done)
+        {
+            batch.Cancel();
+            return result;
+        }
+        batch.Flush();
+        sequence += static_cast<uint32_t>(done);
+        const auto notified = access::notify(channel);
+        if (notified != ErrorCode::kOk)
+            close(notified);
+        else if (corrupt)
+            close(result);
+        return notified != ErrorCode::kOk ? notified : result;
     }
-    ErrorCode reserve_write_buffer(std::size_t length) noexcept
+    static ErrorCode reserve(char*& buffer, std::size_t& capacity, std::size_t length) noexcept
     {
-        if (write_buffer_size >= length)
+        if (capacity >= length)
             return ErrorCode::kOk;
         auto* memory = new (std::nothrow) char[length];
         if (!memory)
             return ErrorCode::kNoMemory;
-        delete[] write_buffer;
-        write_buffer      = memory;
-        write_buffer_size = length;
+        delete[] buffer;
+        buffer   = memory;
+        capacity = length;
         return ErrorCode::kOk;
     }
     static void copy_segments(const void* first, uint32_t first_size, const void* second, uint32_t offset, void* output,
