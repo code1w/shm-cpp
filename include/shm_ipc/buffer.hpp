@@ -16,15 +16,15 @@ struct mutable_buffer
     std::size_t size = 0;
     operator const_buffer() const noexcept { return {data, size}; }
 };
-inline const_buffer buffer(const void* data, std::size_t size) noexcept { return {data, size}; }
-inline mutable_buffer buffer(void* data, std::size_t size) noexcept { return {data, size}; }
+inline const_buffer Buffer(const void* data, std::size_t size) noexcept { return {data, size}; }
+inline mutable_buffer Buffer(void* data, std::size_t size) noexcept { return {data, size}; }
 template <class T, std::size_t N>
-const_buffer buffer(const T (&data)[N]) noexcept
+const_buffer Buffer(const T (&data)[N]) noexcept
 {
     return {data, sizeof(data)};
 }
 template <class T, std::size_t N>
-mutable_buffer buffer(T (&data)[N]) noexcept
+mutable_buffer Buffer(T (&data)[N]) noexcept
 {
     return {data, sizeof(data)};
 }

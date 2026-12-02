@@ -12,21 +12,21 @@ namespace shm::detail {
 class fd_exchange
 {
  public:
-    void reset() noexcept
+    void Reset() noexcept
     {
         offset_ = 0;
         received_.Reset();
         data_.fill(0);
     }
     [[nodiscard]]
-    ErrorCode send(int socket, int fd, FdTag tag, int* sys_errno = nullptr,
+    ErrorCode Send(int socket, int fd, FdTag tag, int* sys_errno = nullptr,
                    const IoDeadline* deadline = nullptr) noexcept
     {
         const auto value = static_cast<uint32_t>(tag);
         std::memcpy(data_.data(), &value, sizeof(value));
         while (offset_ < data_.size())
         {
-            const auto ec = send_once(socket, fd, sys_errno);
+            const auto ec = SendOnce(socket, fd, sys_errno);
             if (ec == ErrorCode::kOk)
                 continue;
             if (ec != ErrorCode::kWouldBlock)
@@ -38,12 +38,12 @@ class fd_exchange
         return ErrorCode::kOk;
     }
     [[nodiscard]]
-    ErrorCode receive(int socket, FdTag expected, UniqueFd* out, int* sys_errno = nullptr,
+    ErrorCode Receive(int socket, FdTag expected, UniqueFd* out, int* sys_errno = nullptr,
                       const IoDeadline* deadline = nullptr) noexcept
     {
         while (offset_ < data_.size())
         {
-            const auto ec = receive_once(socket, sys_errno);
+            const auto ec = ReceiveOnce(socket, sys_errno);
             if (ec == ErrorCode::kOk)
                 continue;
             if (ec != ErrorCode::kWouldBlock)
@@ -62,7 +62,7 @@ class fd_exchange
 
  private:
     // SCM_RIGHTS rides on the first byte; the remaining bytes are plain sends.
-    ErrorCode send_once(int socket, int fd, int* sys_errno) noexcept
+    ErrorCode SendOnce(int socket, int fd, int* sys_errno) noexcept
     {
         iovec io{data_.data() + offset_, data_.size() - offset_};
         alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> control{};
@@ -93,7 +93,7 @@ class fd_exchange
     }
     // Ancillary data is accepted on every fragment, so a malicious second
     // SCM_RIGHTS is closed by TakeRightsFd instead of leaking.
-    ErrorCode receive_once(int socket, int* sys_errno) noexcept
+    ErrorCode ReceiveOnce(int socket, int* sys_errno) noexcept
     {
         iovec io{data_.data() + offset_, data_.size() - offset_};
         alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> control{};

@@ -54,18 +54,18 @@ struct connection_state
     explicit connection_state(io_context& c) noexcept : context(c) {}
     ~connection_state()
     {
-        context.unwatch(socket_watch);
-        context.unwatch(notify_watch);
-        context.unwatch(timeout_watch);
+        context.Unwatch(socket_watch);
+        context.Unwatch(notify_watch);
+        context.Unwatch(timeout_watch);
         delete[] fallback;
         delete[] write_buffer;
     }
-    void retain() noexcept
+    void Retain() noexcept
     {
         ++references;
         ++operations;
     }
-    void release() noexcept
+    void Release() noexcept
     {
         --operations;
         if (!--references)
@@ -76,47 +76,47 @@ struct connection_state
         if (closed && !operations)
             channel = DefaultRingChannel{};
     }
-    void release_owner() noexcept
+    void ReleaseOwner() noexcept
     {
         if (!--references)
             delete this;
     }
-    void cancel() noexcept
+    void Cancel() noexcept
     {
         if (connecting)
         {
-            close(ErrorCode::kCancelled);
+            Close(ErrorCode::kCancelled);
             return;
         }
         if (reading && !reading->queued)
-            finish_read(ErrorCode::kCancelled);
+            FinishRead(ErrorCode::kCancelled);
         if (writing && !writing->queued)
-            finish_write(ErrorCode::kCancelled);
-        stop_stream(ErrorCode::kCancelled);
+            FinishWrite(ErrorCode::kCancelled);
+        StopStream(ErrorCode::kCancelled);
     }
-    void close(ErrorCode ec = ErrorCode::kCancelled) noexcept
+    void Close(ErrorCode ec = ErrorCode::kCancelled) noexcept
     {
         closed      = true;
         established = false;
         terminal    = ec;
-        context.unwatch(socket_watch);
-        context.unwatch(notify_watch);
-        context.unwatch(timeout_watch);
+        context.Unwatch(socket_watch);
+        context.Unwatch(notify_watch);
+        context.Unwatch(timeout_watch);
         socket.Reset();
         timeout.Reset();
-        exchange.reset();
+        exchange.Reset();
         if (connecting)
-            finish_connect(ec);
+            FinishConnect(ec);
         if (reading && !reading->queued)
-            finish_read(ec);
+            FinishRead(ec);
         if (writing && !writing->queued)
-            finish_write(ec);
-        stop_stream(ec);
+            FinishWrite(ec);
+        StopStream(ec);
         if (!operations)
             channel = DefaultRingChannel{};
     }
 
-    ErrorCode begin_handshake(UniqueFd fd, ChannelRole role, std::chrono::milliseconds budget,
+    ErrorCode BeginHandshake(UniqueFd fd, ChannelRole role, std::chrono::milliseconds budget,
                               bool connect_pending = false) noexcept
     {
         if (budget.count() <= 0)
@@ -126,12 +126,12 @@ struct connection_state
         stage                  = 0;
         socket_connect_pending = connect_pending;
         socket_watch.fd        = socket.Get();
-        socket_watch.events    = connect_pending ? POLLOUT : interest();
+        socket_watch.events    = connect_pending ? POLLOUT : Interest();
         socket_watch.object    = this;
         socket_watch.ready     = [](void* p, short events) noexcept {
-            static_cast<connection_state*>(p)->on_socket(events);
+            static_cast<connection_state*>(p)->OnSocket(events);
         };
-        auto ec = context.watch(socket_watch);
+        auto ec = context.Watch(socket_watch);
         if (ec != ErrorCode::kOk)
             return ec;
         timeout.Reset(::timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC));
@@ -146,17 +146,17 @@ struct connection_state
         timeout_watch.events = POLLIN;
         timeout_watch.object = this;
         timeout_watch.ready  = [](void* p, short) noexcept {
-            static_cast<connection_state*>(p)->close(ErrorCode::kTimeout);
+            static_cast<connection_state*>(p)->Close(ErrorCode::kTimeout);
         };
-        ec = context.watch(timeout_watch);
+        ec = context.Watch(timeout_watch);
         if (ec != ErrorCode::kOk)
             return ec;
         if (!socket_connect_pending)
-            progress_handshake();
+            ProgressHandshake();
         return ErrorCode::kOk;
     }
 
-    void progress_handshake() noexcept
+    void ProgressHandshake() noexcept
     {
         while (connecting && stage < 4)
         {
@@ -164,36 +164,36 @@ struct connection_state
             const unsigned index = stage % 2;
             if (send && index == 0 && !local_prepared)
             {
-                const auto ec = access::prepare(channel, side);
+                const auto ec = access::Prepare(channel, side);
                 if (ec != ErrorCode::kOk)
                 {
-                    close(ec);
+                    Close(ec);
                     return;
                 }
                 local_prepared = true;
             }
             const auto tag = index ? FdTag::kEventfd : FdTag::kMemfd;
             UniqueFd received;
-            auto ec = send ? exchange.send(socket.Get(), access::local_fd(channel, index), tag)
-                           : exchange.receive(socket.Get(), tag, &received);
+            auto ec = send ? exchange.Send(socket.Get(), access::LocalFd(channel, index), tag)
+                           : exchange.Receive(socket.Get(), tag, &received);
             if (ec == ErrorCode::kWouldBlock)
             {
-                socket_watch.events = interest();
+                socket_watch.events = Interest();
                 return;
             }
             if (ec == ErrorCode::kOk && !send)
-                ec = access::adopt(channel, index, std::move(received));
+                ec = access::Adopt(channel, index, std::move(received));
             if (ec != ErrorCode::kOk)
             {
-                close(ec);
+                Close(ec);
                 return;
             }
-            exchange.reset();
+            exchange.Reset();
             ++stage;
         }
         if (!connecting)
             return;
-        context.unwatch(timeout_watch);
+        context.Unwatch(timeout_watch);
         timeout.Reset();
         notify_watch.fd     = channel.NotifyReadFd();
         notify_watch.events = POLLIN;
@@ -202,23 +202,23 @@ struct connection_state
             auto* s = static_cast<connection_state*>(p);
             if (events & POLLIN)
                 DefaultRingChannel::DrainNotify(s->channel.NotifyReadFd());
-            s->progress(true);
+            s->Progress(true);
         };
-        auto ec = context.watch(notify_watch);
+        auto ec = context.Watch(notify_watch);
         if (ec != ErrorCode::kOk)
         {
-            close(ec);
+            Close(ec);
             return;
         }
-        if (context.busy_polling())
+        if (context.BusyPolling())
             channel.SetReaderPolling();
         socket_watch.events = POLLIN;
-        socket_watch.probe  = [](void* p) noexcept { return static_cast<connection_state*>(p)->progress(true); };
+        socket_watch.probe  = [](void* p) noexcept { return static_cast<connection_state*>(p)->Progress(true); };
         established         = true;
-        finish_connect(ErrorCode::kOk);
+        FinishConnect(ErrorCode::kOk);
     }
 
-    void on_socket(short events) noexcept
+    void OnSocket(short events) noexcept
     {
         if (connecting)
         {
@@ -228,20 +228,20 @@ struct connection_state
                 socklen_t length = sizeof(error);
                 if (::getsockopt(socket.Get(), SOL_SOCKET, SO_ERROR, &error, &length) < 0)
                 {
-                    close(ErrnoToErrorCode(errno));
+                    Close(ErrnoToErrorCode(errno));
                     return;
                 }
                 if (error)
                 {
-                    close(ErrnoToErrorCode(error));
+                    Close(ErrnoToErrorCode(error));
                     return;
                 }
                 socket_connect_pending = false;
             }
-            progress_handshake();
+            ProgressHandshake();
             return;
         }
-        progress(true);
+        Progress(true);
         if (closed)
             return;
         if (events & (POLLIN | POLLHUP | POLLERR | POLLNVAL))
@@ -249,21 +249,21 @@ struct connection_state
             char byte;
             const auto n = ::recv(socket.Get(), &byte, 1, MSG_DONTWAIT | MSG_PEEK);
             if (n == 0)
-                close(ErrorCode::kPeerClosed);
+                Close(ErrorCode::kPeerClosed);
             else if (n > 0)
-                close(ErrorCode::kProtocol);
+                Close(ErrorCode::kProtocol);
             else if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)
-                close(ErrnoToErrorCode(errno));
+                Close(ErrnoToErrorCode(errno));
         }
     }
 
-    probe_status progress(bool deliver_stream = false) noexcept
+    probe_status Progress(bool deliver_stream = false) noexcept
     {
         if (!established || closed)
             return probe_status::idle;
         auto stream_result = probe_status::idle;
         if (deliver_stream && streaming && !stream_paused && !draining_stream)
-            stream_result = drain_stream();
+            stream_result = DrainStream();
         if (closed)
             return probe_status::idle;
         if (reading && !reading->queued)
@@ -271,18 +271,18 @@ struct connection_state
             for (;;)
             {
                 const auto seen = channel.WritePos();
-                const auto ec   = receive_frame();
+                const auto ec   = ReceiveFrame();
                 if (ec == ErrorCode::kOk)
                 {
-                    finish_read(ec);
+                    FinishRead(ec);
                     break;
                 }
                 if (ec != ErrorCode::kWouldBlock)
                 {
-                    close(ec);
+                    Close(ec);
                     break;
                 }
-                if (context.busy_polling())
+                if (context.BusyPolling())
                     break;
                 if (channel.PrepareWait(seen))
                     break;
@@ -292,11 +292,11 @@ struct connection_state
             return probe_status::idle;
         if (writing && !writing->queued)
         {
-            const auto ec = send_frame();
+            const auto ec = SendFrame();
             if (ec == ErrorCode::kOk)
-                finish_write(ec);
+                FinishWrite(ec);
             else if (ec != ErrorCode::kWouldBlock)
-                close(ec);
+                Close(ec);
         }
         if (stream_result == probe_status::ready)
             return stream_result;
@@ -305,7 +305,7 @@ struct connection_state
 
     // One subscription, direct message delivery, one read_pos publication for
     // each contiguous snapshot. No per-message completion or operation storage.
-    probe_status drain_stream() noexcept
+    probe_status DrainStream() noexcept
     {
         struct guard
         {
@@ -324,12 +324,12 @@ struct connection_state
             const auto rc = channel.Peek(&first, &first_size, &second, &second_size);
             if (rc == -2)
             {
-                close(ErrorCode::kProtocol);
+                Close(ErrorCode::kProtocol);
                 return probe_status::idle;
             }
             if (rc)
             {
-                if (context.busy_polling() || channel.PrepareWait(seen))
+                if (context.BusyPolling() || channel.PrepareWait(seen))
                     return probe_status::idle;
                 continue;
             }
@@ -337,10 +337,10 @@ struct connection_state
             const auto* bytes        = static_cast<const char*>(first);
             if (second_size)
             {
-                const auto ec = reserve(fallback, fallback_size, available);
+                const auto ec = Reserve(fallback, fallback_size, available);
                 if (ec != ErrorCode::kOk)
                 {
-                    close(ec);
+                    Close(ec);
                     return probe_status::idle;
                 }
                 std::memcpy(fallback, first, first_size);
@@ -356,7 +356,7 @@ struct connection_state
                 {
                     if (offset)
                         channel.CommitRead(offset);
-                    close(ErrorCode::kProtocol);
+                    Close(ErrorCode::kProtocol);
                     return probe_status::idle;
                 }
                 if (header.len > available - offset - sizeof(header))
@@ -375,7 +375,7 @@ struct connection_state
                 if (ec != ErrorCode::kOk)
                 {
                     channel.CommitRead(offset);
-                    close(ec);
+                    Close(ec);
                     return probe_status::idle;
                 }
                 if (closed || streaming != subscription || stream_paused ||
@@ -384,11 +384,11 @@ struct connection_state
             }
             if (offset)
                 channel.CommitRead(offset);
-            if (closed || streaming != subscription || stream_paused || context.stopped())
+            if (closed || streaming != subscription || stream_paused || context.Stopped())
                 return probe_status::idle;
             if (subscription->max_messages && delivered >= subscription->max_messages)
                 return probe_status::ready;
-            if (context.busy_polling())
+            if (context.BusyPolling())
             {
                 // A new complete snapshot may be consumed in the same turn.
                 // An unchanged partial frame must not cause an infinite loop.
@@ -401,16 +401,16 @@ struct connection_state
         return probe_status::idle;
     }
 
-    void stop_stream(ErrorCode ec) noexcept
+    void StopStream(ErrorCode ec) noexcept
     {
         if (!streaming)
             return;
         auto* op      = std::exchange(streaming, nullptr);
         stream_paused = false;
-        context.complete(op, ec);
+        context.Complete(op, ec);
     }
 
-    ErrorCode receive_frame() noexcept
+    ErrorCode ReceiveFrame() noexcept
     {
         const void* first   = nullptr;
         const void* second  = nullptr;
@@ -424,7 +424,7 @@ struct connection_state
         if (available < sizeof(MsgHeader))
             return ErrorCode::kWouldBlock;
         MsgHeader header;
-        copy_segments(first, first_size, second, 0, &header, sizeof(header));
+        CopySegments(first, first_size, second, 0, &header, sizeof(header));
         if (header.len > 8 * 1024 * 1024 - sizeof(header))
             return ErrorCode::kProtocol;
         if (uint64_t(header.len) + sizeof(header) > available)
@@ -436,10 +436,10 @@ struct connection_state
                 payload = static_cast<const char*>(first) + sizeof(header);
             else
             {
-                const auto ec = reserve(fallback, fallback_size, header.len);
+                const auto ec = Reserve(fallback, fallback_size, header.len);
                 if (ec != ErrorCode::kOk)
                     return ec;
-                copy_segments(first, first_size, second, sizeof(header), fallback, header.len);
+                CopySegments(first, first_size, second, sizeof(header), fallback, header.len);
                 payload = fallback;
             }
         }
@@ -449,31 +449,31 @@ struct connection_state
     }
 
     // Synchronous batch send. One stack operation pins the mapping for the whole
-    // batch and blocks overlapping sends; `queued` keeps close() from completing it.
+    // batch and blocks overlapping sends; `queued` keeps Close() from completing it.
     template <class Codec, class Getter>
-    ErrorCode send_frames(Codec& codec, std::size_t count, Getter get, std::size_t& committed) noexcept
+    ErrorCode SendFrames(Codec& codec, std::size_t count, Getter get, std::size_t& committed) noexcept
     {
         write_operation operation(*this, 0);
         operation.queued = true;
         writing          = &operation;
-        const auto ec    = publish(codec, count, get, committed);
+        const auto ec    = Publish(codec, count, get, committed);
         writing          = nullptr;
         return ec;
     }
 
-    // Publishes the frame staged in `writing`; progress() completes the operation.
-    ErrorCode send_frame() noexcept
+    // Publishes the frame staged in `writing`; Progress() completes the operation.
+    ErrorCode SendFrame() noexcept
     {
         struct staged_codec
         {
-            std::size_t encoded_size(const write_operation& op) const noexcept { return op.size; }
-            ErrorCode encode(write_operation& op, mutable_buffer out) const noexcept { return op.encode(&op, out); }
+            std::size_t EncodedSize(const write_operation& op) const noexcept { return op.size; }
+            ErrorCode Encode(write_operation& op, mutable_buffer out) const noexcept { return op.encode(&op, out); }
         } codec;
         std::size_t committed = 0;
-        return publish(codec, 1, [this](std::size_t) noexcept { return writing; }, committed);
+        return Publish(codec, 1, [this](std::size_t) noexcept { return writing; }, committed);
     }
 
-    void commit_previous() noexcept
+    void CommitPrevious() noexcept
     {
         if (pending_commit)
         {
@@ -481,29 +481,29 @@ struct connection_state
             pending_commit = 0;
         }
     }
-    void finish_connect(ErrorCode ec) noexcept
+    void FinishConnect(ErrorCode ec) noexcept
     {
         auto* op = std::exchange(connecting, nullptr);
         if (op->detach_acceptor)
             op->detach_acceptor(op);
-        context.complete(op, ec);
+        context.Complete(op, ec);
     }
-    void finish_read(ErrorCode ec) noexcept
+    void FinishRead(ErrorCode ec) noexcept
     {
         reading->queued = true;
-        context.complete(reading, ec);
+        context.Complete(reading, ec);
     }
-    void finish_write(ErrorCode ec) noexcept
+    void FinishWrite(ErrorCode ec) noexcept
     {
         writing->queued = true;
-        context.complete(writing, ec);
+        context.Complete(writing, ec);
     }
-    void release_read(read_operation* op) noexcept
+    void ReleaseRead(read_operation* op) noexcept
     {
         if (reading == op)
             reading = nullptr;
     }
-    void release_write(write_operation* op) noexcept
+    void ReleaseWrite(write_operation* op) noexcept
     {
         if (writing == op)
             writing = nullptr;
@@ -531,7 +531,7 @@ struct connection_state
     std::size_t write_buffer_size = 0;
 
  private:
-    short interest() const noexcept
+    short Interest() const noexcept
     {
         return (side == ChannelRole::kClient ? stage < 2 : stage >= 2) ? POLLOUT : POLLIN;
     }
@@ -539,9 +539,9 @@ struct connection_state
     // prefix with a single flush and notification. Size and codec errors leave the
     // stream usable; a pending-byte mismatch or a failed notification closes it.
     template <class Codec, class Getter>
-    ErrorCode publish(Codec& codec, std::size_t count, Getter get, std::size_t& committed) noexcept
+    ErrorCode Publish(Codec& codec, std::size_t count, Getter get, std::size_t& committed) noexcept
     {
-        auto batch       = access::start_write(channel);
+        auto batch       = access::StartWrite(channel);
         ErrorCode result = ErrorCode::kOk;
         std::size_t done = 0;
         bool corrupt     = false;
@@ -553,7 +553,7 @@ struct connection_state
                 result = ErrorCode::kInvalidArgument;
                 break;
             }
-            const auto length = codec.encoded_size(*message);
+            const auto length = codec.EncodedSize(*message);
             if (length > DefaultRingChannel::kMaxWriteSize - sizeof(MsgHeader))
             {
                 result = ErrorCode::kInvalidArgument;
@@ -572,7 +572,7 @@ struct connection_state
             if (direct)
             {
                 std::memcpy(direct, &header, sizeof(header));
-                result = codec.encode(*message, {direct + sizeof(header), length});
+                result = codec.Encode(*message, {direct + sizeof(header), length});
                 if (result == ErrorCode::kOk)
                     batch.CommitReserve(size);
             }
@@ -580,9 +580,9 @@ struct connection_state
             {
                 // Ordinary mappings need staging only for frames crossing the
                 // ring tail. Mirrored mappings encode all frames directly.
-                result = reserve(write_buffer, write_buffer_size, length);
+                result = Reserve(write_buffer, write_buffer_size, length);
                 if (result == ErrorCode::kOk)
-                    result = codec.encode(*message, {write_buffer, length});
+                    result = codec.Encode(*message, {write_buffer, length});
                 if (result == ErrorCode::kOk &&
                     (batch.TryWrite(&header, sizeof(header)) != 0 ||
                      (length && batch.TryWrite(write_buffer, static_cast<uint32_t>(length)) != 0)))
@@ -609,14 +609,14 @@ struct connection_state
         }
         batch.Flush();
         sequence += static_cast<uint32_t>(done);
-        const auto notified = access::notify(channel);
+        const auto notified = access::Notify(channel);
         if (notified != ErrorCode::kOk)
-            close(notified);
+            Close(notified);
         else if (corrupt)
-            close(result);
+            Close(result);
         return notified != ErrorCode::kOk ? notified : result;
     }
-    static ErrorCode reserve(char*& buffer, std::size_t& capacity, std::size_t length) noexcept
+    static ErrorCode Reserve(char*& buffer, std::size_t& capacity, std::size_t length) noexcept
     {
         if (capacity >= length)
             return ErrorCode::kOk;
@@ -628,7 +628,7 @@ struct connection_state
         capacity = length;
         return ErrorCode::kOk;
     }
-    static void copy_segments(const void* first, uint32_t first_size, const void* second, uint32_t offset, void* output,
+    static void CopySegments(const void* first, uint32_t first_size, const void* second, uint32_t offset, void* output,
                               uint32_t length) noexcept
     {
         uint32_t copied = 0;
@@ -644,20 +644,20 @@ struct connection_state
     }
 };
 
-inline connect_operation::connect_operation(connection_state& s) noexcept : state(&s) { s.retain(); }
-inline connect_operation::~connect_operation() { state->release(); }
-inline read_operation::read_operation(connection_state& s) noexcept : state(&s) { s.retain(); }
-inline read_operation::~read_operation() { state->release(); }
+inline connect_operation::connect_operation(connection_state& s) noexcept : state(&s) { s.Retain(); }
+inline connect_operation::~connect_operation() { state->Release(); }
+inline read_operation::read_operation(connection_state& s) noexcept : state(&s) { s.Retain(); }
+inline read_operation::~read_operation() { state->Release(); }
 inline write_operation::write_operation(connection_state& s, std::size_t length) noexcept : state(&s), size(length)
 {
-    s.retain();
+    s.Retain();
 }
-inline write_operation::~write_operation() { state->release(); }
+inline write_operation::~write_operation() { state->Release(); }
 inline stream_operation::stream_operation(connection_state& s, uint32_t limit) noexcept : state(&s), max_messages(limit)
 {
-    s.retain();
+    s.Retain();
 }
-inline stream_operation::~stream_operation() { state->release(); }
+inline stream_operation::~stream_operation() { state->Release(); }
 
 }  // namespace shm::detail
 #endif

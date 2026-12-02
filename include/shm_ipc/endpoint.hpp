@@ -11,9 +11,9 @@ class endpoint
         address_.sun_family = AF_UNIX;
         valid_              = CopyUnixPath(UriToPath(path), address_.sun_path, sizeof(address_.sun_path));
     }
-    bool valid() const noexcept { return valid_; }
-    const char* path() const noexcept { return address_.sun_path; }
-    const sockaddr_un& address() const noexcept { return address_; }
+    bool Valid() const noexcept { return valid_; }
+    const char* Path() const noexcept { return address_.sun_path; }
+    const sockaddr_un& Address() const noexcept { return address_; }
 
  private:
     sockaddr_un address_{};

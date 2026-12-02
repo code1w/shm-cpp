@@ -15,13 +15,13 @@ struct client
     {
         std::fprintf(stderr, "echo: %s\n", shm::ErrorCodeName(ec));
         failed = true;
-        peer.close();
+        peer.Close();
     }
     void send() noexcept
     {
         outgoing.sequence    = count;
         reply_ready          = false;
-        const auto immediate = peer.try_send_message(outgoing);
+        const auto immediate = peer.TrySendMessage(outgoing);
         if (immediate == shm::ErrorCode::kOk)
             return;
         if (immediate != shm::ErrorCode::kWouldBlock)
@@ -30,7 +30,7 @@ struct client
             return;
         }
         sending       = true;
-        const auto ec = peer.async_send_message(outgoing, [this](shm::ErrorCode result, std::size_t) noexcept {
+        const auto ec = peer.AsyncSendMessage(outgoing, [this](shm::ErrorCode result, std::size_t) noexcept {
             sending = false;
             if (failed)
                 return;
@@ -54,11 +54,11 @@ struct client
         if (count < limit)
             send();
         else
-            peer.close();
+            peer.Close();
     }
     void receive() noexcept
     {
-        const auto ec = peer.start_receive(
+        const auto ec = peer.StartReceive(
             incoming, [this](shm::ErrorCode result, const AsyncEchoMessage& message) noexcept -> shm::ErrorCode {
                 if (failed)
                     return shm::ErrorCode::kOk;
@@ -94,7 +94,7 @@ int main(int argc, char** argv)
         return 2;
     shm::io_context context;
     client client(context, messages);
-    const auto ec = client.peer.async_connect(shm::endpoint(argc > 1 ? argv[1] : "/tmp/shm-async-echo.socket"),
+    const auto ec = client.peer.AsyncConnect(shm::endpoint(argc > 1 ? argv[1] : "/tmp/shm-async-echo.socket"),
                                               [&](shm::ErrorCode result) noexcept {
                                                   if (result == shm::ErrorCode::kOk)
                                                       client.receive();
@@ -106,7 +106,7 @@ int main(int argc, char** argv)
         client.failure(ec);
         return 1;
     }
-    const auto run = context.run();
+    const auto run = context.Run();
     if (run != shm::ErrorCode::kOk || client.failed)
         return 1;
     std::printf("completed %llu echo RPCs\n", static_cast<unsigned long long>(client.count));

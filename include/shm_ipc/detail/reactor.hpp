@@ -42,7 +42,7 @@ class reactor
     }
 
     [[nodiscard]]
-    ErrorCode attach(reactor_watch& watch) noexcept
+    ErrorCode Attach(reactor_watch& watch) noexcept
     {
         if (watch.id || watch.fd < 0 || !watch.ready || !next_id_)
             return ErrorCode::kInvalidArgument;
@@ -53,7 +53,7 @@ class reactor
         return ErrorCode::kOk;
     }
 
-    void detach(reactor_watch& watch) noexcept
+    void Detach(reactor_watch& watch) noexcept
     {
         for (auto** link = &head_; *link; link = &(*link)->next)
         {
@@ -68,7 +68,7 @@ class reactor
     }
 
     [[nodiscard]]
-    ErrorCode snapshot(int wake_fd) noexcept
+    ErrorCode Snapshot(int wake_fd) noexcept
     {
         if (capacity_ < size_ + 1)
         {
@@ -100,12 +100,12 @@ class reactor
     }
 
     // A probe may unregister or destroy any slot. Never dereference it again.
-    probe_status probe() noexcept
+    probe_status Probe() noexcept
     {
         auto retry = probe_status::idle;
         for (std::size_t i = 0; i + 1 < count_; ++i)
         {
-            auto* w = find(identities_[i]);
+            auto* w = Find(identities_[i]);
             if (w && w->probe)
             {
                 const auto result = w->probe(w->object);
@@ -117,7 +117,7 @@ class reactor
     }
 
     [[nodiscard]]
-    ErrorCode wait(int timeout_ms, int* sys_errno) noexcept
+    ErrorCode Wait(int timeout_ms, int* sys_errno) noexcept
     {
         const auto rc = ::poll(pollfds_, static_cast<nfds_t>(count_), timeout_ms);
         if (rc >= 0 || errno == EINTR)
@@ -127,22 +127,22 @@ class reactor
         return ErrnoToErrorCode(errno);
     }
 
-    bool wake_ready() const noexcept { return pollfds_[count_ - 1].revents != 0; }
+    bool WakeReady() const noexcept { return pollfds_[count_ - 1].revents != 0; }
 
-    void dispatch() noexcept
+    void Dispatch() noexcept
     {
         for (std::size_t i = 0; i + 1 < count_; ++i)
         {
             if (!pollfds_[i].revents)
                 continue;
-            auto* w = find(identities_[i]);
+            auto* w = Find(identities_[i]);
             if (w)
                 w->ready(w->object, pollfds_[i].revents);
         }
     }
 
  private:
-    reactor_watch* find(uint64_t id) noexcept
+    reactor_watch* Find(uint64_t id) noexcept
     {
         for (auto* w = head_; w; w = w->next)
             if (w->id == id)

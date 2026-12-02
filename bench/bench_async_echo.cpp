@@ -74,14 +74,14 @@ struct benchmark
     {
         std::fprintf(stderr, "benchmark: %s\n", shm::ErrorCodeName(ec));
         failed = true;
-        peer.close();
-        watchdog.cancel();
+        peer.Close();
+        watchdog.Cancel();
     }
     void begin() noexcept
     {
         phase_end = now() + 1000000000ULL;
-        watchdog.expires_after(std::chrono::duration<double>(seconds + 15));
-        const auto ec = watchdog.async_wait([this](E result) noexcept {
+        watchdog.ExpiresAfter(std::chrono::duration<double>(seconds + 15));
+        const auto ec = watchdog.AsyncWait([this](E result) noexcept {
             if (result == E::kOk)
                 fail(E::kTimeout);
         });
@@ -117,7 +117,7 @@ struct benchmark
             set_sequence(outgoing, sent);
             if (measuring && sample(sent))
                 timestamps[sent % timestamps.size()] = now();
-            const auto immediate = peer.try_send_message(BenchmarkCodec{}, outgoing);
+            const auto immediate = peer.TrySendMessage(BenchmarkCodec{}, outgoing);
             if (immediate == E::kOk)
             {
                 ++sent;
@@ -139,7 +139,7 @@ struct benchmark
         if (measuring && sample(sent))
             timestamps[sent % timestamps.size()] = now();
         sending       = true;
-        const auto ec = peer.async_send_message(BenchmarkCodec{}, outgoing, [this](E result, std::size_t) noexcept {
+        const auto ec = peer.AsyncSendMessage(BenchmarkCodec{}, outgoing, [this](E result, std::size_t) noexcept {
             sending = false;
             if (result != E::kOk)
             {
@@ -160,7 +160,7 @@ struct benchmark
     }
     void receive() noexcept
     {
-        const auto ec = peer.start_receive(BenchmarkCodec{}, incoming, [this](E result, const BenchmarkMessage& message) noexcept -> E {
+        const auto ec = peer.StartReceive(BenchmarkCodec{}, incoming, [this](E result, const BenchmarkMessage& message) noexcept -> E {
             const auto arrival = now();
             if (failed || (completed && result == E::kCancelled))
                 return E::kOk;
@@ -204,8 +204,8 @@ struct benchmark
             {
                 end       = time;
                 completed = true;
-                peer.close();
-                watchdog.cancel();
+                peer.Close();
+                watchdog.Cancel();
                 return;
             }
             measuring = true;
@@ -230,12 +230,12 @@ int main(int argc, char** argv)
     if (low < 1 || low > high || high < 1 || high > 256 || !std::isfinite(seconds) || seconds <= 0)
         return 2;
     bench_context context;
-    if (context.set_busy_polling(std::atoi(argv[2]) != 0) != E::kOk)
+    if (context.SetBusyPolling(std::atoi(argv[2]) != 0) != E::kOk)
         return 2;
     benchmark bench(context, high, seconds, std::strtoull(argv[5], nullptr, 10), low);
     if (bench.failed)
         return 1;
-    const auto ec = bench.peer.async_connect(bench_endpoint(argv[1]), [&](E result) noexcept {
+    const auto ec = bench.peer.AsyncConnect(bench_endpoint(argv[1]), [&](E result) noexcept {
         if (result == E::kOk)
             bench.begin();
         else
@@ -246,7 +246,7 @@ int main(int argc, char** argv)
         bench.fail(ec);
         return 1;
     }
-    if (context.run() != E::kOk || bench.failed || !bench.completed || bench.measured != bench.batch_messages)
+    if (context.Run() != E::kOk || bench.failed || !bench.completed || bench.measured != bench.batch_messages)
         return 1;
     const double elapsed = double(bench.end - bench.start) / 1e9;
     std::printf(

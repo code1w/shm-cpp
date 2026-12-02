@@ -87,12 +87,12 @@ struct echo_session
     explicit echo_session(shm::io_context& c, int n) : peer(c), limit(n) {}
     void receive() noexcept
     {
-        CHECK(peer.async_receive_message(message, [this](E ec) noexcept {
+        CHECK(peer.AsyncReceiveMessage(message, [this](E ec) noexcept {
             CHECK(ec == E::kOk);
             CHECK(message.sequence == static_cast<uint64_t>(replies));
             for (char byte : message.bytes)
                 CHECK(byte == 42);
-            CHECK(peer.async_send_message(message, [this](E result, std::size_t size) noexcept {
+            CHECK(peer.AsyncSendMessage(message, [this](E result, std::size_t size) noexcept {
                 CHECK(result == E::kOk && size == sizeof(payload) + 4);
                 if (++replies < limit)
                     receive();
@@ -112,10 +112,10 @@ struct echo_client
     void send() noexcept
     {
         outgoing.sequence = completed;
-        CHECK(peer.async_send_message(outgoing, [](E ec, std::size_t size) noexcept {
+        CHECK(peer.AsyncSendMessage(outgoing, [](E ec, std::size_t size) noexcept {
             CHECK(ec == E::kOk && size == sizeof(payload) + 4);
         }) == E::kOk);
-        CHECK(peer.async_receive_message(incoming, [this](E ec) noexcept {
+        CHECK(peer.AsyncReceiveMessage(incoming, [this](E ec) noexcept {
             CHECK(ec == E::kOk && incoming.sequence == static_cast<uint64_t>(completed));
             CHECK(std::memcmp(outgoing.bytes, incoming.bytes, sizeof(outgoing.bytes)) == 0);
             if (++completed < limit)
@@ -127,30 +127,30 @@ static void echo(bool busy)
 {
     path name(busy ? "busy" : "eventfd");
     shm::io_context context;
-    CHECK(context.set_busy_polling(busy) == E::kOk);
+    CHECK(context.SetBusyPolling(busy) == E::kOk);
     shm::acceptor listener(context);
     const int messages = fail_mirror ? 10000 : 1000;
     echo_session server(context, messages);
     echo_client client(context, messages);
-    CHECK(listener.open(shm::endpoint(name.value)) == E::kOk);
+    CHECK(listener.Open(shm::endpoint(name.value)) == E::kOk);
     bool accepted = false, connected = false;
-    CHECK(listener.async_accept(server.peer, [&](E ec) noexcept {
+    CHECK(listener.AsyncAccept(server.peer, [&](E ec) noexcept {
         CHECK(ec == E::kOk);
         accepted = true;
         server.receive();
     }) == E::kOk);
-    CHECK(client.peer.async_connect(shm::endpoint(name.value), [&](E ec) noexcept {
+    CHECK(client.peer.AsyncConnect(shm::endpoint(name.value), [&](E ec) noexcept {
         CHECK(ec == E::kOk);
         connected = true;
         client.send();
     }) == E::kOk);
     CHECK(!accepted && !connected);
-    CHECK(context.run() == E::kOk);
+    CHECK(context.Run() == E::kOk);
     CHECK(accepted && connected && server.replies == messages && client.completed == messages);
     // Moving an established connection must preserve its reactor subscriptions.
     shm::connection moved(std::move(client.peer));
-    CHECK(moved.is_open() && !client.peer.is_open());
-    CHECK(listener.close() == E::kOk && ::access(name.value, F_OK) != 0);
+    CHECK(moved.IsOpen() && !client.peer.IsOpen());
+    CHECK(listener.Close() == E::kOk && ::access(name.value, F_OK) != 0);
 }
 
 static void cancellation_and_view_lifetime()
@@ -159,37 +159,37 @@ static void cancellation_and_view_lifetime()
     shm::io_context context;
     shm::acceptor listener(context);
     shm::connection server(context), client(context);
-    CHECK(listener.open(shm::endpoint(name.value)) == E::kOk);
-    CHECK(listener.async_accept(server, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-    CHECK(client.async_connect(shm::endpoint(name.value), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-    CHECK(context.run() == E::kOk && context.restart() == E::kOk);
+    CHECK(listener.Open(shm::endpoint(name.value)) == E::kOk);
+    CHECK(listener.AsyncAccept(server, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+    CHECK(client.AsyncConnect(shm::endpoint(name.value), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+    CHECK(context.Run() == E::kOk && context.Restart() == E::kOk);
     int cancelled = 0;
-    CHECK(server.async_receive_message([&](E ec, shm::message_view) noexcept {
+    CHECK(server.AsyncReceiveMessage([&](E ec, shm::message_view) noexcept {
         CHECK(ec == E::kCancelled);
         ++cancelled;
     }) == E::kOk);
-    server.cancel();
-    server.cancel();
+    server.Cancel();
+    server.Cancel();
     CHECK(cancelled == 0);
-    CHECK(context.run() == E::kOk && cancelled == 1 && context.restart() == E::kOk);
+    CHECK(context.Run() == E::kOk && cancelled == 1 && context.Restart() == E::kOk);
     char bytes[] = "borrowed";
-    CHECK(client.async_send(shm::buffer(static_cast<const char*>(bytes), sizeof(bytes)),
+    CHECK(client.AsyncSend(shm::Buffer(static_cast<const char*>(bytes), sizeof(bytes)),
                             [](E ec, std::size_t) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-    CHECK(context.run() == E::kOk && context.restart() == E::kOk);
+    CHECK(context.Run() == E::kOk && context.Restart() == E::kOk);
     bool delivered = false;
     // Reading immediately finds a frame but completion is still queued. Close
     // and destruction before dispatch must not invalidate that frame's view.
     {
         shm::connection moved(std::move(server));
-        CHECK(moved.async_receive_message([&](E ec, shm::message_view view) noexcept {
+        CHECK(moved.AsyncReceiveMessage([&](E ec, shm::message_view view) noexcept {
             CHECK(ec == E::kOk && view.bytes.size == sizeof(bytes));
             CHECK(std::memcmp(view.bytes.data, bytes, sizeof(bytes)) == 0);
             delivered = true;
         }) == E::kOk);
-        moved.close();
+        moved.Close();
     }
-    CHECK(context.run() == E::kOk && delivered);
-    CHECK(listener.close() == E::kOk);
+    CHECK(context.Run() == E::kOk && delivered);
+    CHECK(listener.Close() == E::kOk);
 }
 
 static void slow_peer_and_parallel_accept()
@@ -198,30 +198,30 @@ static void slow_peer_and_parallel_accept()
     shm::io_context context;
     shm::acceptor listener(context);
     shm::connection slow(context), healthy(context), client(context);
-    CHECK(listener.open(shm::endpoint(name.value)) == E::kOk);
+    CHECK(listener.Open(shm::endpoint(name.value)) == E::kOk);
     bool timeout = false, success = false, timer_fired = false;
     // This raw socket never sends handshake data.
     shm::UniqueFd raw;
     CHECK(shm::ConnectUnixSocket(name.value, &raw) == E::kOk);
-    CHECK(listener.async_accept(slow,
+    CHECK(listener.AsyncAccept(slow,
                                 [&](E ec) noexcept {
                                     CHECK(ec == E::kTimeout);
                                     timeout = true;
                                 },
                                 {std::chrono::milliseconds(40)}) == E::kOk);
-    CHECK(listener.async_accept(healthy, [&](E ec) noexcept {
+    CHECK(listener.AsyncAccept(healthy, [&](E ec) noexcept {
         CHECK(ec == E::kOk && !timeout);
         success = true;
     }) == E::kOk);
-    CHECK(client.async_connect(shm::endpoint(name.value), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+    CHECK(client.AsyncConnect(shm::endpoint(name.value), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
     shm::steady_timer timer(context);
-    timer.expires_after(std::chrono::milliseconds(1));
-    CHECK(timer.async_wait([&](E ec) noexcept {
+    timer.ExpiresAfter(std::chrono::milliseconds(1));
+    CHECK(timer.AsyncWait([&](E ec) noexcept {
         CHECK(ec == E::kOk && !timeout);
         timer_fired = true;
     }) == E::kOk);
-    CHECK(context.run() == E::kOk && timeout && success && timer_fired);
-    CHECK(listener.close() == E::kOk);
+    CHECK(context.Run() == E::kOk && timeout && success && timer_fired);
+    CHECK(listener.Close() == E::kOk);
 }
 
 static void memory_failure_and_retry()
@@ -230,15 +230,15 @@ static void memory_failure_and_retry()
     shm::io_context context;
     shm::connection client(context);
     fail_after = 0;
-    CHECK(client.async_connect(shm::endpoint(name.value), [](E) noexcept {}) == E::kNoMemory);
+    CHECK(client.AsyncConnect(shm::endpoint(name.value), [](E) noexcept {}) == E::kNoMemory);
     fail_after = 1;  // State succeeds, completion pool fails.
-    CHECK(client.async_connect(shm::endpoint(name.value), [](E) noexcept {}) == E::kNoMemory);
+    CHECK(client.AsyncConnect(shm::endpoint(name.value), [](E) noexcept {}) == E::kNoMemory);
     int failed = 0;
-    CHECK(client.async_connect(shm::endpoint(name.value), [&](E ec) noexcept {
+    CHECK(client.AsyncConnect(shm::endpoint(name.value), [&](E ec) noexcept {
         CHECK(ec != E::kOk);
         ++failed;
     }) == E::kOk);
-    CHECK(failed == 0 && context.run() == E::kOk && failed == 1);
+    CHECK(failed == 0 && context.Run() == E::kOk && failed == 1);
 }
 
 static void pending_accept_close_and_path_ownership()
@@ -247,21 +247,21 @@ static void pending_accept_close_and_path_ownership()
     shm::io_context context;
     shm::acceptor listener(context);
     shm::connection one(context), two(context);
-    CHECK(listener.open(shm::endpoint(name.value)) == E::kOk);
+    CHECK(listener.Open(shm::endpoint(name.value)) == E::kOk);
     int cancelled = 0;
-    CHECK(listener.async_accept(one, [&](E ec) noexcept {
+    CHECK(listener.AsyncAccept(one, [&](E ec) noexcept {
         CHECK(ec == E::kCancelled);
         ++cancelled;
     }) == E::kOk);
-    CHECK(listener.async_accept(two, [&](E ec) noexcept {
+    CHECK(listener.AsyncAccept(two, [&](E ec) noexcept {
         CHECK(ec == E::kCancelled);
         ++cancelled;
     }) == E::kOk);
     CHECK(::unlink(name.value) == 0);
     shm::UniqueFd replacement(::open(name.value, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600));
     CHECK(replacement);
-    CHECK(listener.close() == E::kOk && ::access(name.value, F_OK) == 0);
-    CHECK(cancelled == 0 && context.run() == E::kOk && cancelled == 2);
+    CHECK(listener.Close() == E::kOk && ::access(name.value, F_OK) == 0);
+    CHECK(cancelled == 0 && context.Run() == E::kOk && cancelled == 2);
 }
 
 struct bulk_transfer
@@ -273,7 +273,7 @@ struct bulk_transfer
     void send() noexcept
     {
         ++started;
-        CHECK(sender.async_send(shm::buffer(data.data(), data.size()), [this](E ec, std::size_t size) noexcept {
+        CHECK(sender.AsyncSend(shm::Buffer(data.data(), data.size()), [this](E ec, std::size_t size) noexcept {
             CHECK(ec == E::kOk && size == data.size());
             if (++sent < 12)
                 send();
@@ -281,7 +281,7 @@ struct bulk_transfer
     }
     void receive() noexcept
     {
-        CHECK(receiver.async_receive_message([this](E ec, shm::message_view view) noexcept {
+        CHECK(receiver.AsyncReceiveMessage([this](E ec, shm::message_view view) noexcept {
             CHECK(ec == E::kOk && view.bytes.size == data.size());
             CHECK(view.sequence == static_cast<uint32_t>(received));
             CHECK(std::memcmp(view.bytes.data, data.data(), data.size()) == 0);
@@ -297,20 +297,20 @@ static void backpressure(bool mirrored)
     shm::io_context context;
     shm::acceptor listener(context);
     bulk_transfer transfer(context);
-    CHECK(listener.open(shm::endpoint(name.value)) == E::kOk);
-    CHECK(listener.async_accept(transfer.receiver, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-    CHECK(transfer.sender.async_connect(shm::endpoint(name.value), [](E ec) noexcept { CHECK(ec == E::kOk); }) ==
+    CHECK(listener.Open(shm::endpoint(name.value)) == E::kOk);
+    CHECK(listener.AsyncAccept(transfer.receiver, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+    CHECK(transfer.sender.AsyncConnect(shm::endpoint(name.value), [](E ec) noexcept { CHECK(ec == E::kOk); }) ==
           E::kOk);
-    CHECK(context.run() == E::kOk && context.restart() == E::kOk);
+    CHECK(context.Run() == E::kOk && context.Restart() == E::kOk);
     transfer.send();
     shm::steady_timer timer(context);
-    timer.expires_after(std::chrono::milliseconds(10));
-    CHECK(timer.async_wait([&](E ec) noexcept {
+    timer.ExpiresAfter(std::chrono::milliseconds(10));
+    CHECK(timer.AsyncWait([&](E ec) noexcept {
         CHECK(ec == E::kOk && transfer.sent < transfer.started && transfer.sent < 12);
         transfer.receive();
     }) == E::kOk);
-    CHECK(context.run() == E::kOk && transfer.sent == 12 && transfer.received == 12);
-    CHECK(listener.close() == E::kOk);
+    CHECK(context.Run() == E::kOk && transfer.sent == 12 && transfer.received == 12);
+    CHECK(listener.Close() == E::kOk);
     fail_mirror = false;
 }
 
@@ -339,9 +339,9 @@ static void fragmented_rights()
     CHECK(::sendmsg(sender.Get(), &msg, MSG_NOSIGNAL) == 1);
     shm::detail::fd_exchange exchange;
     shm::UniqueFd result;
-    CHECK(exchange.receive(receiver.Get(), shm::FdTag::kEventfd, &result) == E::kWouldBlock && !result);
+    CHECK(exchange.Receive(receiver.Get(), shm::FdTag::kEventfd, &result) == E::kWouldBlock && !result);
     CHECK(::send(sender.Get(), record.data() + 1, 255, MSG_NOSIGNAL) == 255);
-    CHECK(exchange.receive(receiver.Get(), shm::FdTag::kEventfd, &result) == E::kOk && result);
+    CHECK(exchange.Receive(receiver.Get(), shm::FdTag::kEventfd, &result) == E::kOk && result);
     CHECK(shm::ValidateNotifyEventfd(result.Get(), nullptr) == E::kOk);
 }
 
@@ -376,17 +376,17 @@ static void raw_channel_interop()
     shm::io_context context;
     shm::connection peer(context);
     bool completed                  = false;
-    CHECK(peer.async_connect(shm::endpoint(name.value), [&](E ec) noexcept {
+    CHECK(peer.AsyncConnect(shm::endpoint(name.value), [&](E ec) noexcept {
         CHECK(ec == E::kOk);
-        CHECK(peer.async_send(shm::buffer(message), [](E result, std::size_t) noexcept { CHECK(result == E::kOk); }) ==
+        CHECK(peer.AsyncSend(shm::Buffer(message), [](E result, std::size_t) noexcept { CHECK(result == E::kOk); }) ==
               E::kOk);
-        CHECK(peer.async_receive_message([&](E result, shm::message_view view) noexcept {
+        CHECK(peer.AsyncReceiveMessage([&](E result, shm::message_view view) noexcept {
             CHECK(result == E::kOk && view.bytes.size == sizeof(message));
             CHECK(std::memcmp(view.bytes.data, message, sizeof(message)) == 0);
             completed = true;
         }) == E::kOk);
     }) == E::kOk);
-    CHECK(context.run() == E::kOk && completed);
+    CHECK(context.Run() == E::kOk && completed);
     int status;
     CHECK(::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
@@ -397,18 +397,18 @@ static void wrong_ring_size()
     shm::io_context context;
     shm::acceptor listener(context);
     shm::connection peer(context);
-    CHECK(listener.open(shm::endpoint(name.value)) == E::kOk);
+    CHECK(listener.Open(shm::endpoint(name.value)) == E::kOk);
     bool failed = false;
-    CHECK(listener.async_accept(peer, [&](E ec) noexcept {
+    CHECK(listener.AsyncAccept(peer, [&](E ec) noexcept {
         CHECK(ec == E::kSizeMismatch);
         failed = true;
     }) == E::kOk);
     shm::UniqueFd raw, memfd;
     CHECK(shm::ConnectUnixSocket(name.value, &raw) == E::kOk);
     CHECK(shm::CreateMemfd("bad-ring", 1024, &memfd) == E::kOk);
-    CHECK(shm::detail::fd_exchange{}.send(raw.Get(), memfd.Get(), shm::FdTag::kMemfd) == E::kOk);
-    CHECK(context.run() == E::kOk && failed);
-    CHECK(listener.close() == E::kOk);
+    CHECK(shm::detail::fd_exchange{}.Send(raw.Get(), memfd.Get(), shm::FdTag::kMemfd) == E::kOk);
+    CHECK(context.Run() == E::kOk && failed);
+    CHECK(listener.Close() == E::kOk);
 }
 
 struct burst_reader
@@ -418,7 +418,7 @@ struct burst_reader
     int received = 0;
     void receive() noexcept
     {
-        CHECK(peer.async_receive_message(message, [this](E ec) noexcept {
+        CHECK(peer.AsyncReceiveMessage(message, [this](E ec) noexcept {
             CHECK(ec == E::kOk && message.sequence == static_cast<uint64_t>(received));
             for (auto byte : message.bytes)
                 CHECK(byte == 42);
@@ -434,10 +434,10 @@ static void synchronous_burst()
     shm::acceptor listener(context);
     echo_session server(context, 64);
     shm::connection client(context);
-    CHECK(listener.open(shm::endpoint(name.value)) == E::kOk);
-    CHECK(listener.async_accept(server.peer, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-    CHECK(client.async_connect(shm::endpoint(name.value), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-    CHECK(context.run() == E::kOk && context.restart() == E::kOk);
+    CHECK(listener.Open(shm::endpoint(name.value)) == E::kOk);
+    CHECK(listener.AsyncAccept(server.peer, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+    CHECK(client.AsyncConnect(shm::endpoint(name.value), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+    CHECK(context.Run() == E::kOk && context.Restart() == E::kOk);
     payload message{};
     std::memset(message.bytes, 42, sizeof(message.bytes));
     server.receive();
@@ -446,12 +446,12 @@ static void synchronous_burst()
     for (unsigned i = 0; i < 64; ++i)
     {
         message.sequence = i;
-        CHECK(client.try_send_message(message) == E::kOk);
+        CHECK(client.TrySendMessage(message) == E::kOk);
     }
     std::size_t callbacks = 0;
-    CHECK(context.run(&callbacks) == E::kOk && callbacks == 192);
+    CHECK(context.Run(&callbacks) == E::kOk && callbacks == 192);
     CHECK(receiver.received == 64 && server.replies == 64);
-    CHECK(listener.close() == E::kOk);
+    CHECK(listener.Close() == E::kOk);
 }
 
 int main()

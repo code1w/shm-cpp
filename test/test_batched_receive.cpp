@@ -52,13 +52,13 @@ struct fixture
     explicit fixture(bool busy = false)
     {
         std::snprintf(path, sizeof(path), "/tmp/shm-batch-test-%d", getpid());
-        CHECK(context.set_busy_polling(busy) == E::kOk);
-        CHECK(listener.open(shm::endpoint(path)) == E::kOk);
-        CHECK(listener.async_accept(receiver, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-        CHECK(sender.async_connect(shm::endpoint(path), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-        CHECK(context.run() == E::kOk && context.restart() == E::kOk);
+        CHECK(context.SetBusyPolling(busy) == E::kOk);
+        CHECK(listener.Open(shm::endpoint(path)) == E::kOk);
+        CHECK(listener.AsyncAccept(receiver, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+        CHECK(sender.AsyncConnect(shm::endpoint(path), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+        CHECK(context.Run() == E::kOk && context.Restart() == E::kOk);
     }
-    ~fixture() { CHECK(listener.close() == E::kOk); }
+    ~fixture() { CHECK(listener.Close() == E::kOk); }
     void send(unsigned n)
     {
         packet p{};
@@ -66,7 +66,7 @@ struct fixture
         for (unsigned i = 0; i < n; ++i)
         {
             p.sequence = i;
-            CHECK(sender.try_send_message(p) == E::kOk);
+            CHECK(sender.TrySendMessage(p) == E::kOk);
         }
     }
 };
@@ -76,38 +76,38 @@ static void batch_commit(bool busy)
     fixture f(busy);
     int delivered = 0, terminal = 0;
     constexpr uint64_t frame_size = sizeof(packet) + sizeof(uint32_t) + sizeof(shm::MsgHeader);
-    CHECK(f.receiver.start_receive([&](E ec, shm::message_view view) noexcept -> E {
+    CHECK(f.receiver.StartReceive([&](E ec, shm::message_view view) noexcept -> E {
         if (ec != E::kOk)
         {
             CHECK(ec == E::kCancelled);
             ++terminal;
-            CHECK(f.receiver.readable_bytes() == 0);
+            CHECK(f.receiver.ReadableBytes() == 0);
             return E::kOk;
         }
         CHECK(view.sequence == static_cast<uint32_t>(delivered));
         // All 64 callbacks see the same uncommitted snapshot. Read space is
         // released once after the entire batch, rather than after each frame.
-        CHECK(f.receiver.readable_bytes() == 64 * frame_size);
+        CHECK(f.receiver.ReadableBytes() == 64 * frame_size);
         if (++delivered == 64)
-            f.receiver.stop_receive();
+            f.receiver.StopReceive();
         return E::kOk;
     }) == E::kOk);
-    CHECK(f.receiver.start_receive([](E, shm::message_view) noexcept -> E { return E::kOk; }) == E::kInvalidArgument);
-    CHECK(f.receiver.async_receive_message([](E, shm::message_view) noexcept {}) == E::kInvalidArgument);
+    CHECK(f.receiver.StartReceive([](E, shm::message_view) noexcept -> E { return E::kOk; }) == E::kInvalidArgument);
+    CHECK(f.receiver.AsyncReceiveMessage([](E, shm::message_view) noexcept {}) == E::kInvalidArgument);
     f.send(64);
     CHECK(delivered == 0);
     fail_after              = 0;
     std::size_t completions = 0;
-    CHECK(f.context.run(&completions) == E::kOk);
+    CHECK(f.context.Run(&completions) == E::kOk);
     fail_after = -1;
-    CHECK(delivered == 64 && terminal == 1 && completions == 1 && f.receiver.is_open());
+    CHECK(delivered == 64 && terminal == 1 && completions == 1 && f.receiver.IsOpen());
 }
 
 static void pause_resume(bool would_block)
 {
     fixture f;
     int delivered = 0, attempts = 0, terminal = 0;
-    CHECK(f.receiver.start_receive([&](E ec, shm::message_view message) noexcept -> E {
+    CHECK(f.receiver.StartReceive([&](E ec, shm::message_view message) noexcept -> E {
         if (ec != E::kOk)
         {
             CHECK(ec == E::kCancelled);
@@ -117,27 +117,27 @@ static void pause_resume(bool would_block)
         ++attempts;
         if (would_block && attempts == 1)
         {
-            CHECK(f.context.stop() == E::kOk);
+            CHECK(f.context.Stop() == E::kOk);
             return E::kWouldBlock;
         }
         CHECK(message.sequence == static_cast<uint32_t>(delivered));
         ++delivered;
         if (!would_block && delivered == 3)
         {
-            CHECK(f.receiver.pause_receive() == E::kOk);
-            CHECK(f.context.stop() == E::kOk);
+            CHECK(f.receiver.PauseReceive() == E::kOk);
+            CHECK(f.context.Stop() == E::kOk);
         }
         if (delivered == 20)
-            f.receiver.stop_receive();
+            f.receiver.StopReceive();
         return E::kOk;
     }) == E::kOk);
     f.send(20);
-    CHECK(f.context.run() == E::kOk);
+    CHECK(f.context.Run() == E::kOk);
     CHECK(delivered == (would_block ? 0 : 3));
-    CHECK(f.receiver.readable_bytes() == uint64_t(would_block ? 20 : 17) * (sizeof(packet) + 12));
-    CHECK(f.context.restart() == E::kOk && f.receiver.resume_receive() == E::kOk);
+    CHECK(f.receiver.ReadableBytes() == uint64_t(would_block ? 20 : 17) * (sizeof(packet) + 12));
+    CHECK(f.context.Restart() == E::kOk && f.receiver.ResumeReceive() == E::kOk);
     CHECK(delivered == (would_block ? 0 : 3));  // Resume never delivers inline.
-    CHECK(f.context.run() == E::kOk && delivered == 20 && terminal == 1);
+    CHECK(f.context.Run() == E::kOk && delivered == 20 && terminal == 1);
     CHECK(attempts == 20 + (would_block ? 1 : 0));
 }
 
@@ -146,7 +146,7 @@ static void close_inside_callback()
     fixture f;
     std::optional<shm::connection> receiver(std::move(f.receiver));
     int messages = 0, terminal = 0;
-    CHECK(receiver->start_receive([&](E ec, shm::message_view message) noexcept -> E {
+    CHECK(receiver->StartReceive([&](E ec, shm::message_view message) noexcept -> E {
         if (ec != E::kOk)
         {
             CHECK(ec == E::kCancelled);
@@ -154,14 +154,14 @@ static void close_inside_callback()
             return E::kOk;
         }
         ++messages;
-        receiver->close();
+        receiver->Close();
         receiver.reset();
         packet output{};
-        CHECK(shm::pod_message_codec<packet>{}.decode(message.bytes, output) == E::kOk && output.sequence == 0);
+        CHECK(shm::pod_message_codec<packet>{}.Decode(message.bytes, output) == E::kOk && output.sequence == 0);
         return E::kOk;
     }) == E::kOk);
     f.send(10);
-    CHECK(f.context.run() == E::kOk && messages == 1 && terminal == 1);
+    CHECK(f.context.Run() == E::kOk && messages == 1 && terminal == 1);
 }
 
 static void fairness(bool busy)
@@ -169,7 +169,7 @@ static void fairness(bool busy)
     fixture f(busy);
     int messages = 0, terminal = 0;
     bool timer_fired = false;
-    CHECK(f.receiver.start_receive(
+    CHECK(f.receiver.StartReceive(
               [&](E ec, shm::message_view) noexcept -> E {
                   if (ec != E::kOk)
                   {
@@ -178,18 +178,18 @@ static void fairness(bool busy)
                       return E::kOk;
                   }
                   if (++messages == 65)
-                      f.receiver.stop_receive();
+                      f.receiver.StopReceive();
                   return E::kOk;
               },
               {2}) == E::kOk);
     f.send(65);
     shm::steady_timer timer(f.context);
-    timer.expires_after(std::chrono::nanoseconds(1));
-    CHECK(timer.async_wait([&](E ec) noexcept {
+    timer.ExpiresAfter(std::chrono::nanoseconds(1));
+    CHECK(timer.AsyncWait([&](E ec) noexcept {
         CHECK(ec == E::kOk && messages < 65);
         timer_fired = true;
     }) == E::kOk);
-    CHECK(f.context.run() == E::kOk && timer_fired && messages == 65 && terminal == 1);
+    CHECK(f.context.Run() == E::kOk && timer_fired && messages == 65 && terminal == 1);
 }
 
 static void errors_and_recovery()
@@ -202,16 +202,16 @@ static void errors_and_recovery()
         return E::kOk;
     };
     fail_after = 0;
-    CHECK(f.receiver.start_receive(large) == E::kNoMemory && callbacks == 0);
+    CHECK(f.receiver.StartReceive(large) == E::kNoMemory && callbacks == 0);
     packet output{};
-    CHECK(f.receiver.start_receive(output, [&](E ec, const packet&) noexcept -> E {
+    CHECK(f.receiver.StartReceive(output, [&](E ec, const packet&) noexcept -> E {
         CHECK(ec == E::kProtocol);
         ++callbacks;
         return E::kOk;
     }) == E::kOk);
     std::array<char, sizeof(packet) + 4> bad{};
-    CHECK(f.sender.try_send(shm::buffer(bad.data(), bad.size())) == E::kOk);
-    CHECK(f.context.run() == E::kOk && callbacks == 1 && !f.receiver.is_open());
+    CHECK(f.sender.TrySend(shm::Buffer(bad.data(), bad.size())) == E::kOk);
+    CHECK(f.context.Run() == E::kOk && callbacks == 1 && !f.receiver.IsOpen());
 }
 
 struct echo_transfer
@@ -228,13 +228,13 @@ struct echo_transfer
         while (sent < target)
         {
             outgoing.sequence = sent;
-            CHECK(f.sender.try_send_message(outgoing) == E::kOk);
+            CHECK(f.sender.TrySendMessage(outgoing) == E::kOk);
             ++sent;
         }
     }
     void run()
     {
-        CHECK(f.receiver.start_receive([this](E ec, shm::message_view message) noexcept -> E {
+        CHECK(f.receiver.StartReceive([this](E ec, shm::message_view message) noexcept -> E {
             if (ec != E::kOk)
             {
                 CHECK(ec == E::kCancelled);
@@ -242,9 +242,9 @@ struct echo_transfer
                 return E::kOk;
             }
             CHECK(message.sequence == echoed++);
-            return f.receiver.try_send(message.bytes);
+            return f.receiver.TrySend(message.bytes);
         }) == E::kOk);
-        CHECK(f.sender.start_receive(incoming, [this](E ec, const packet& message) noexcept -> E {
+        CHECK(f.sender.StartReceive(incoming, [this](E ec, const packet& message) noexcept -> E {
             if (ec != E::kOk)
             {
                 CHECK(ec == E::kCancelled);
@@ -255,8 +255,8 @@ struct echo_transfer
             CHECK(std::memcmp(message.bytes, outgoing.bytes, sizeof(message.bytes)) == 0);
             if (++received == limit)
             {
-                f.sender.stop_receive();
-                f.receiver.stop_receive();
+                f.sender.StopReceive();
+                f.receiver.StopReceive();
             }
             else if (received == target)
                 send();
@@ -264,7 +264,7 @@ struct echo_transfer
         }) == E::kOk);
         send();
         std::size_t completions = 0;
-        CHECK(f.context.run(&completions) == E::kOk && completions == 2);
+        CHECK(f.context.Run(&completions) == E::kOk && completions == 2);
         CHECK(received == limit && echoed == limit && terminal == 2);
     }
 };

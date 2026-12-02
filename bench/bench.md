@@ -93,4 +93,4 @@ SHM benchmark 采用两项优化：
 
 ## 应用层忙轮询模式
 
-Asio 风格接口通过 `io_context::set_busy_polling(true)` 启用直接轮询接收，`bench_async_server` / `bench_async_echo` 以参数开启。调用方式、CPU 代价及控制 fd 检查契约见 [shm_busy_poll.md](../docs/shm_busy_poll.md)。应用层结果与上面的裸 ring 历史数据分别解读。
+Asio 风格接口通过 `io_context::SetBusyPolling(true)` 启用直接轮询接收，`bench_async_server` / `bench_async_echo` 以参数开启。调用方式、CPU 代价及控制 fd 检查契约见 [shm_busy_poll.md](../docs/shm_busy_poll.md)。应用层结果与上面的裸 ring 历史数据分别解读。

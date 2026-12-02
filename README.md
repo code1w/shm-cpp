@@ -22,7 +22,7 @@
 
 ## 异步控制面与批量数据面
 
-新增 `<shm_ipc/async.hpp>`：使用 `io_context`、`acceptor`、`connection` 和 `steady_timer`，连接、接受、定时器通过异步完成回调处理成功、失败、超时和取消。数据面通过 `start_receive` 持续订阅、连续处理消息并批量提交读游标，不再逐消息排队完成操作。`try_send_messages` 支持 POD / Protobuf 数组或消息指针数组，直接编码多帧后统一发布，并返回已提交前缀长度。连接握手真正非阻塞；POD/Protobuf codec 与传输分离，新增接口使用错误码和不抛异常的存储。
+新增 `<shm_ipc/async.hpp>`：使用 `io_context`、`acceptor`、`connection` 和 `steady_timer`，连接、接受、定时器通过异步完成回调处理成功、失败、超时和取消。数据面通过 `StartReceive` 持续订阅、连续处理消息并批量提交读游标，不再逐消息排队完成操作。`TrySendMessages` 支持 POD / Protobuf 数组或消息指针数组，直接编码多帧后统一发布，并返回已提交前缀长度。连接握手真正非阻塞；POD/Protobuf codec 与传输分离，新增接口使用错误码和不抛异常的存储。
 
 ```sh
 cmake -S . -B build-async -DCMAKE_BUILD_TYPE=Release
@@ -56,15 +56,15 @@ make -j$(nproc)
 
 共享 eventfd 通过 SCM_RIGHTS 传递，两端共享其 file status flags。通信双方必须保持 `O_NONBLOCK`，不得通过 `F_SETFL` 清除该属性；握手只校验当时的属性，不提供握手后对端改属性的隔离。此版本采用遵守协议的可信对端模型。`shm::connection` 的接收路径对每段连续可读快照解析全部完整帧，默认每轮最多投递 `receive_options::max_messages_per_turn`（256）条消息后把控制权交回 `io_context`，0 表示读到环空；`reader_wait` 按需通知继续保留，busy 轮询模式下读方不睡眠。
 
-握手由 `acceptor::async_accept` / `connection::async_connect` 发起，每条连接独立执行并受 `connection_options::handshake_timeout`（默认 5 秒）约束；`close` / `cancel` / 析构会取消在途操作而不调用应用回调。定时器由 `steady_timer` 封装非阻塞 timerfd，业务回调只收到 `ErrorCode`，不接触 fd。
+握手由 `acceptor::AsyncAccept` / `connection::AsyncConnect` 发起，每条连接独立执行并受 `connection_options::handshake_timeout`（默认 5 秒）约束；`Close()` / `Cancel()` / 析构会取消在途操作而不调用应用回调。定时器由 `steady_timer` 封装非阻塞 timerfd，业务回调只收到 `ErrorCode`，不接触 fd。
 
 边界回归由 `./build/test_async_connection`、`./build/test_batched_receive`、`./build/test_batched_send` 覆盖握手超时、错误 memfd 尺寸、满环背压、借用视图有效期与裸通道互通。可通过 `-DSHM_IPC_SANITIZE=address,undefined` 构建 sanitizer 检查。
 
 ## 连接调用约定
 
-`shm::connection` 是单线程、可移动的连接对象：所有收发与连接管理在其所属 `io_context` 线程执行，未完成操作会钉住连接状态，析构时取消等待中的操作而不调用应用代码。`start_receive` 只注册一次，正常消息由数据收割路径直接投递，只有终止通知经过完成队列；消息回调返回 `ErrorCode` 且必须 `noexcept`，回调内可以 `try_send`、`pause_receive`、`stop_receive` 或 `close`，但不能重入接收或替换正在执行的订阅。
+`shm::connection` 是单线程、可移动的连接对象：所有收发与连接管理在其所属 `io_context` 线程执行，未完成操作会钉住连接状态，析构时取消等待中的操作而不调用应用代码。`StartReceive` 只注册一次，正常消息由数据收割路径直接投递，只有终止通知经过完成队列；消息回调返回 `ErrorCode` 且必须 `noexcept`，回调内可以 `TrySend`、`PauseReceive`、`StopReceive` 或 `Close()`，但不能重入接收或替换正在执行的订阅。
 
-`try_send_message` / `try_send_messages` 是同步非阻塞快路径：`kWouldBlock` 表示环空间不足或已有未完成发送，批量接口通过 `committed` 返回已提交前缀，已提交的消息不能重发。codec 只负责编解码，不能调用连接管理或收发方法。
+`TrySendMessage` / `TrySendMessages` 是同步非阻塞快路径：`kWouldBlock` 表示环空间不足或已有未完成发送，批量接口通过 `committed` 返回已提交前缀，已提交的消息不能重发。codec 只负责编解码，不能调用连接管理或收发方法。
 
 ## 快速开始
 
@@ -203,22 +203,22 @@ LargeChannel::kMaxWriteSize;         // 编译期常量：单条消息最大载�
 #include <shm_ipc/async.hpp>
 
 shm::io_context context;
-const auto configured = context.set_busy_polling(true); // 可选：busy 轮询，默认每 256 轮检查一次控制 fd
+const auto configured = context.SetBusyPolling(true); // 可选：busy 轮询，默认每 256 轮检查一次控制 fd
 
 shm::steady_timer timer(context);
-timer.expires_after(std::chrono::milliseconds(200));
-const auto waited = timer.async_wait([](shm::ErrorCode) noexcept {
+timer.ExpiresAfter(std::chrono::milliseconds(200));
+const auto waited = timer.AsyncWait([](shm::ErrorCode) noexcept {
     // 定时逻辑 ...
 });
 
 shm::connection peer(context);
-const auto connected = peer.async_connect(shm::endpoint("/tmp/shm-async-echo.socket"),
+const auto connected = peer.AsyncConnect(shm::endpoint("/tmp/shm-async-echo.socket"),
                                           [&](shm::ErrorCode result) noexcept {
     if (result != shm::ErrorCode::kOk)
         return;
-    const auto received = peer.start_receive(
+    const auto received = peer.StartReceive(
         [&](shm::ErrorCode, shm::message_view view) noexcept -> shm::ErrorCode {
-            return peer.try_send(view.bytes); // echo
+            return peer.TrySend(view.bytes); // echo
         });
     (void)received;
 });

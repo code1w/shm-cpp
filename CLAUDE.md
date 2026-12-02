@@ -53,14 +53,14 @@ Benchmark memo (2026-12-01): do not measure or report SHM eventfd any more. SHM 
 ```
 include/shm_ipc/
   async.hpp           — 公共入口：io_context / acceptor / connection / steady_timer / message_codec
-  io_context.hpp      — 完成队列 + executor + poll reactor；set_busy_polling 控制 busy 轮询与控制 fd 检查间隔
-  acceptor.hpp        — 监听 Unix socket，async_accept 非阻塞握手（connection_options::handshake_timeout）
-  connection.hpp      — 可移动连接：async_connect / start_receive / try_send[_messages] / async_send / async_receive
-  steady_timer.hpp    — timerfd 封装，async_wait 只向回调交付 ErrorCode
+  io_context.hpp      — 完成队列 + executor + poll reactor；SetBusyPolling 控制 busy 轮询与控制 fd 检查间隔
+  acceptor.hpp        — 监听 Unix socket，AsyncAccept 非阻塞握手（connection_options::handshake_timeout）
+  connection.hpp      — 可移动连接：AsyncConnect / StartReceive / TrySend[Messages] / AsyncSend / AsyncReceive
+  steady_timer.hpp    — timerfd 封装，AsyncWait 只向回调交付 ErrorCode
   endpoint.hpp        — Unix socket 路径（拒绝嵌入 NUL / 过长路径）
   message_codec.hpp   — pod_message_codec<T> / protobuf_message_codec<T>（asio 风格 codec 概念）
   buffer.hpp          — const_buffer / mutable_buffer / message_view
-  detail/             — reactor、connection_state（drain_stream 收割路径）、fd_exchange、channel_access
+  detail/             — reactor、connection_state（DrainStream 收割路径）、fd_exchange、channel_access
   error.hpp           — 统一错误码 ErrorCode + errno 归类（公共 API 不抛显式异常）
   ringbuf.hpp         — Lock-free SPSC byte ring buffer (template, all static methods on raw shm pointer)
   common.hpp          — RAII wrappers (UniqueFd, MmapRegion), fd passing (SCM_RIGHTS), memfd/eventfd creation
@@ -101,15 +101,15 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - `eventfd` for cross-process notification — shared via SCM_RIGHTS during handshake; busy polling skips the write when the reader is awake
 - `poll` (not `epoll`) — few connections per context, poll is simpler and sufficient
 - `timerfd` (not SIGALRM) — per-timer independent deadlines, works with poll
-- 数据面收割而非逐消息完成 — `start_receive` 注册一次；`io_context::run` 每轮 `reactor_.probe()` → `connection_state::progress(true)` → `drain_stream()`：Peek 整段连续快照、内联解析 `MsgHeader`、函数指针直接投递，默认每轮最多 `max_messages_per_turn`(256) 条；busy 模式每 `control_interval`(256) 轮 spin 才 poll 一次控制 fd
-- 控制面 Asio 语义 — 连接/接受/定时器延迟且恰好一次完成；正常消息不经过完成队列，只有终止通知入队；`post` 跨线程使用独立队列 + eventfd 唤醒
-- 同步非阻塞快路径 — `try_send_message(s)` 直接 Reserve + Encode 写入 ring；`kWouldBlock` 时不消费帧，`committed` 给出已提交前缀，已提交消息不可重发
-- `io_context::run` 互斥 — 已在运行时再次调用返回 `kInvalidArgument`；无剩余 work 时自动退出，`restart()` 后可再次 `run`
-- 连接生命周期 — 未完成操作钉住 `connection_state`；`close()`/析构取消等待中的操作且不调用应用回调；消息回调内可 `try_send`/`pause_receive`/`stop_receive`/`close`，不得重入接收或替换当前订阅；回调返回 `kWouldBlock` 时帧不被消费并进入暂停，需 `resume_receive()`
-- 公共 API 不抛显式异常 — 失败返回 `shm::ErrorCode`（`error.hpp`），系统调用 errno 通过可选的 `int* sys_errno` 出参返回；对象生产接口统一用出参（`CreateRingChannel`/`StartBatch`/`CreateMemfd`/`CreateEventfd`/`ListenUnixSocket`/`ConnectUnixSocket`/`fd_exchange::send`/`receive`）
-- `UriToPath` 返回 `std::string_view` — 握手路径不再分配 `std::string`；`endpoint` 把路径存在栈上 `sockaddr_un::sun_path`，`acceptor::cleanup_path` 直接 unlink 该缓冲
+- 数据面收割而非逐消息完成 — `StartReceive` 注册一次；`io_context::Run` 每轮 `reactor_.Probe()` → `connection_state::Progress(true)` → `DrainStream()`：Peek 整段连续快照、内联解析 `MsgHeader`、函数指针直接投递，默认每轮最多 `max_messages_per_turn`(256) 条；busy 模式每 `control_interval`(256) 轮 spin 才 poll 一次控制 fd
+- 控制面 Asio 语义 — 连接/接受/定时器延迟且恰好一次完成；正常消息不经过完成队列，只有终止通知入队；`Post()` 跨线程使用独立队列 + eventfd 唤醒
+- 同步非阻塞快路径 — `TrySendMessage(s)` 直接 Reserve + Encode 写入 ring；`kWouldBlock` 时不消费帧，`committed` 给出已提交前缀，已提交消息不可重发
+- `io_context::Run` 互斥 — 已在运行时再次调用返回 `kInvalidArgument`；无剩余 work 时自动退出，`Restart()` 后可再次 `Run()`
+- 连接生命周期 — 未完成操作钉住 `connection_state`；`Close()`/析构取消等待中的操作且不调用应用回调；消息回调内可 `TrySend`/`PauseReceive`/`StopReceive`/`Close()`，不得重入接收或替换当前订阅；回调返回 `kWouldBlock` 时帧不被消费并进入暂停，需 `ResumeReceive()`
+- 公共 API 不抛显式异常 — 失败返回 `shm::ErrorCode`（`error.hpp`），系统调用 errno 通过可选的 `int* sys_errno` 出参返回；对象生产接口统一用出参（`CreateRingChannel`/`StartBatch`/`CreateMemfd`/`CreateEventfd`/`ListenUnixSocket`/`ConnectUnixSocket`/`fd_exchange::Send`/`Receive`）
+- `UriToPath` 返回 `std::string_view` — 握手路径不再分配 `std::string`；`endpoint` 把路径存在栈上 `sockaddr_un::sun_path`，`acceptor::CleanupPath` 直接 unlink 该缓冲
 - 数据区页对齐 + 镜像映射 — `kRingDataOffset=4096`，`RingChannel` 通过 `MmapRegion::MapMirrored` 把数据区连续映射两圈；跨环尾读写单次 memcpy、`Peek` 永远单段。镜像失败时自动退化为普通映射，两段路径保持可用
-- 按需通知（reader_wait）— RingHeader 增加独立缓存行的 `reader_wait`（192B）；读方读空后经 `RingChannel::PrepareWait(seen_write)`（置标志 → seq_cst 栅栏 → 复查 write_pos）声明睡眠，写方 `NotifyPeer` 内 `Ring::ShouldNotify` 仅在读方等待时写一次 eventfd。初值 `kReaderNotifyAlways`，未调用 PrepareWait 的读方（test_codec 等裸通道使用者）行为不变。`connection_state::drain_stream` 已接入；基线 `seen` 必须在读环**之前**取，否则丢唤醒（test_ringbuf_boundary Test 17/18 回归）
+- 按需通知（reader_wait）— RingHeader 增加独立缓存行的 `reader_wait`（192B）；读方读空后经 `RingChannel::PrepareWait(seen_write)`（置标志 → seq_cst 栅栏 → 复查 write_pos）声明睡眠，写方 `NotifyPeer` 内 `Ring::ShouldNotify` 仅在读方等待时写一次 eventfd。初值 `kReaderNotifyAlways`，未调用 PrepareWait 的读方（test_codec 等裸通道使用者）行为不变。`connection_state::DrainStream` 已接入；基线 `seen` 必须在读环**之前**取，否则丢唤醒（test_ringbuf_boundary Test 17/18 回归）
 - Ring capacity must be power of 2 (bitmask for physical offset)
 - Max single message = Capacity/2 (guarantees contiguous free space always available); `ChannelBatchWriter` 分块写入可接近 Capacity，FrameReader 的 -3 上限为 Cap - 8
 - Pure byte-stream ring buffer — no framing at ringbuf layer; codec layer adds type-tagged frames on top
@@ -118,5 +118,5 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - 握手校验对端 memfd 尺寸 — 收到 memfd 后先 fstat 比对 `Ring::kShmSize` 再 mmap；两端 Capacity 不一致或恶意 0 字节 fd 会直接拒绝（`kSizeMismatch`），而不是在环尾访问时 SIGBUS（test_codec Test 16 回归）
 - FrameReader 回退缓冲按需增长 — `BufSize` 仅作初始 reserve，跨环尾的大帧不再因 64KB 固定缓冲被判毒帧丢弃；`-2` 仅表示显式配置的 `MaxBufSize` 上限被超过
 - BatchWriter 契约收紧 — moved-from 对象拒绝写入；`CommitReserve` 在 release 下也校验"已 Reserve 且长度一致"；`CommitRead`/`RewindTo` 越界时 debug assert、release 钳制
-- `detail::fd_exchange` 是握手 SCM_RIGHTS 记录的唯一实现 — 同步握手传 deadline（kWouldBlock → poll 等待），Asio 增量握手不传（直接返回 kWouldBlock）；复用同一实例收发第二条记录前必须 `reset()`
+- `detail::fd_exchange` 是握手 SCM_RIGHTS 记录的唯一实现 — 同步握手传 deadline（kWouldBlock → poll 等待），Asio 增量握手不传（直接返回 kWouldBlock）；复用同一实例收发第二条记录前必须 `Reset()`
 - RingBuf::Init 原地构造 RingHeader — 原子对象必须有生命周期起点（不能只对 mmap 原始内存 memset），并校验 64B 对齐

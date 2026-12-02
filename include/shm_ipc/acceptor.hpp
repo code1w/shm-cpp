@@ -11,30 +11,30 @@ class acceptor
     acceptor& operator=(const acceptor&) = delete;
     ~acceptor()
     {
-        const auto ec = close();
+        const auto ec = Close();
         (void)ec;
     }
-    bool is_open() const noexcept { return bool(socket_); }
-    executor get_executor() noexcept { return context_.get_executor(); }
+    bool IsOpen() const noexcept { return bool(socket_); }
+    executor GetExecutor() noexcept { return context_.GetExecutor(); }
 
     [[nodiscard]]
-    ErrorCode open(const endpoint& local, int backlog = 16) noexcept
+    ErrorCode Open(const endpoint& local, int backlog = 16) noexcept
     {
-        if (!local.valid() || backlog <= 0 || is_open())
+        if (!local.Valid() || backlog <= 0 || IsOpen())
             return ErrorCode::kInvalidArgument;
-        if (context_.status() != ErrorCode::kOk)
-            return context_.status();
-        const auto cleanup = cleanup_path();
+        if (context_.Status() != ErrorCode::kOk)
+            return context_.Status();
+        const auto cleanup = CleanupPath();
         if (cleanup != ErrorCode::kOk)
             return cleanup;
         UniqueFd fd;
-        auto ec = ListenUnixSocket(local.path(), &fd, backlog);
+        auto ec = ListenUnixSocket(local.Path(), &fd, backlog);
         if (ec != ErrorCode::kOk)
             return ec;
         local_ = local;
         struct stat st
         {};
-        if (::lstat(local.path(), &st) < 0)
+        if (::lstat(local.Path(), &st) < 0)
         {
             fd.Reset();
             return ErrnoToErrorCode(errno);
@@ -47,49 +47,49 @@ class acceptor
         {
             ec = ErrnoToErrorCode(errno);
             fd.Reset();
-            cleanup_path();
+            CleanupPath();
             return ec;
         }
         watch_.fd     = fd.Get();
         watch_.events = 0;
         watch_.object = this;
-        watch_.ready  = [](void* p, short) noexcept { static_cast<acceptor*>(p)->on_ready(); };
-        ec            = context_.watch(watch_);
+        watch_.ready  = [](void* p, short) noexcept { static_cast<acceptor*>(p)->OnReady(); };
+        ec            = context_.Watch(watch_);
         if (ec != ErrorCode::kOk)
         {
             fd.Reset();
-            cleanup_path();
+            CleanupPath();
             return ec;
         }
         socket_ = std::move(fd);
         return ErrorCode::kOk;
     }
-    void cancel() noexcept
+    void Cancel() noexcept
     {
         while (pending_)
-            pending_->state->close(ErrorCode::kCancelled);
+            pending_->state->Close(ErrorCode::kCancelled);
     }
     [[nodiscard]]
-    ErrorCode close() noexcept
+    ErrorCode Close() noexcept
     {
-        cancel();
-        context_.unwatch(watch_);
+        Cancel();
+        context_.Unwatch(watch_);
         socket_.Reset();
-        return cleanup_path();
+        return CleanupPath();
     }
 
     template <class F>
     [[nodiscard]]
-    ErrorCode async_accept(connection& peer, F&& handler, connection_options options = {}) noexcept
+    ErrorCode AsyncAccept(connection& peer, F&& handler, connection_options options = {}) noexcept
     {
-        connection::check_handler<F, ErrorCode>();
-        if (!connection::valid_handler(handler))
+        connection::CheckHandler<F, ErrorCode>();
+        if (!connection::ValidHandler(handler))
             return ErrorCode::kInvalidArgument;
-        if (!is_open())
+        if (!IsOpen())
             return ErrorCode::kNotInitialized;
         if (peer.context_ != &context_ || options.handshake_timeout.count() <= 0)
             return ErrorCode::kInvalidArgument;
-        auto ec = peer.prepare_state();
+        auto ec = peer.PrepareState();
         if (ec != ErrorCode::kOk)
             return ec;
         using stored = std::decay_t<F>;
@@ -105,7 +105,7 @@ class acceptor
                 };
             }
         };
-        auto* op = context_.make_operation<operation>(*peer.state_, std::forward<F>(handler));
+        auto* op = context_.MakeOperation<operation>(*peer.state_, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         op->acceptor_owner  = this;
@@ -117,7 +117,7 @@ class acceptor
                     *link = op->accept_next;
                     break;
                 }
-            self->watch_.events = self->waiting_accept() ? POLLIN : 0;
+            self->watch_.events = self->WaitingAccept() ? POLLIN : 0;
             op->acceptor_owner  = nullptr;
             op->detach_acceptor = nullptr;
         };
@@ -126,15 +126,15 @@ class acceptor
         op->handshake_timeout      = options.handshake_timeout;
         peer.state_->connecting    = op;
         watch_.events              = POLLIN;
-        context_.begin_operation();
-        on_ready();
+        context_.BeginOperation();
+        OnReady();
         return ErrorCode::kOk;
     }
 
  private:
-    void on_ready() noexcept
+    void OnReady() noexcept
     {
-        while (auto* op = waiting_accept())
+        while (auto* op = WaitingAccept())
         {
             int fd;
             do
@@ -146,29 +146,29 @@ class acceptor
             auto* state = op->state;
             if (fd < 0)
             {
-                state->close(ErrnoToErrorCode(errno));
+                state->Close(ErrnoToErrorCode(errno));
                 continue;
             }
-            const auto ec = state->begin_handshake(UniqueFd(fd), ChannelRole::kServer, op->handshake_timeout);
+            const auto ec = state->BeginHandshake(UniqueFd(fd), ChannelRole::kServer, op->handshake_timeout);
             if (ec != ErrorCode::kOk)
-                state->close(ec);
+                state->Close(ec);
         }
         watch_.events = 0;
     }
-    detail::connect_operation* waiting_accept() noexcept
+    detail::connect_operation* WaitingAccept() noexcept
     {
         for (auto* op = pending_; op; op = op->accept_next)
             if (!op->state->socket)
                 return op;
         return nullptr;
     }
-    ErrorCode cleanup_path() noexcept
+    ErrorCode CleanupPath() noexcept
     {
         if (!owns_path_)
             return ErrorCode::kOk;
         struct stat st
         {};
-        if (::lstat(local_.path(), &st) < 0)
+        if (::lstat(local_.Path(), &st) < 0)
         {
             if (errno == ENOENT)
             {
@@ -177,7 +177,7 @@ class acceptor
             }
             return ErrnoToErrorCode(errno);
         }
-        if (st.st_dev == device_ && st.st_ino == inode_ && ::unlink(local_.path()) < 0)
+        if (st.st_dev == device_ && st.st_ino == inode_ && ::unlink(local_.Path()) < 0)
             return ErrnoToErrorCode(errno);
         owns_path_ = false;
         return ErrorCode::kOk;

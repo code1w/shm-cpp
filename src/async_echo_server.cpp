@@ -15,7 +15,7 @@ void stop(int)
     stopping = 1;
     if (signal_context)
     {
-        const auto ec = signal_context->stop();
+        const auto ec = signal_context->Stop();
         if (ec != shm::ErrorCode::kOk)
             stopping = 2;
     }
@@ -36,14 +36,14 @@ struct session
     {
         if (stopping)
             return;
-        const auto ec = listener->async_accept(peer, [this](shm::ErrorCode result) noexcept {
+        const auto ec = listener->AsyncAccept(peer, [this](shm::ErrorCode result) noexcept {
             if (stopping)
                 return;
             if (result == shm::ErrorCode::kOk)
                 receive();
             else
             {
-                peer.close();
+                peer.Close();
                 accept();
             }
         });
@@ -54,15 +54,15 @@ struct session
     {
         ++generation;
         const auto ec =
-            peer.start_receive([this](shm::ErrorCode result, shm::message_view message) noexcept -> shm::ErrorCode {
+            peer.StartReceive([this](shm::ErrorCode result, shm::message_view message) noexcept -> shm::ErrorCode {
                 if (stopping)
                     return shm::ErrorCode::kOk;
                 if (result != shm::ErrorCode::kOk)
                 {
                     ++generation;
-                    retry.cancel();
+                    retry.Cancel();
                     retry_pending = false;
-                    peer.close();
+                    peer.Close();
                     accept();
                     return shm::ErrorCode::kOk;
                 }
@@ -74,9 +74,9 @@ struct session
                     if (!retry_pending)
                     {
                         retry_pending = true;
-                        retry.expires_after(std::chrono::milliseconds(1));
+                        retry.ExpiresAfter(std::chrono::milliseconds(1));
                         const auto current = generation;
-                        const auto waiting = retry.async_wait([this, current](shm::ErrorCode result) noexcept {
+                        const auto waiting = retry.AsyncWait([this, current](shm::ErrorCode result) noexcept {
                             if (stopping || current != generation)
                                 return;
                             retry_pending = false;
@@ -86,9 +86,9 @@ struct session
                                     failure(result);
                                 return;
                             }
-                            if (!peer.is_open())
+                            if (!peer.IsOpen())
                                 return;
-                            const auto resumed = peer.resume_receive();
+                            const auto resumed = peer.ResumeReceive();
                             if (resumed != shm::ErrorCode::kOk)
                                 failure(resumed);
                         });
@@ -112,19 +112,19 @@ struct session
     {
 #ifdef SHM_ECHO_DECODE_REPLY
         // Reuse one POD object across callbacks instead of decoding per message.
-        const auto decoded_result = shm::pod_message_codec<AsyncEchoMessage>{}.decode(message.bytes, decoded);
+        const auto decoded_result = shm::pod_message_codec<AsyncEchoMessage>{}.Decode(message.bytes, decoded);
         if (decoded_result != shm::ErrorCode::kOk)
             return decoded_result;
-        return peer.try_send_message(decoded);
+        return peer.TrySendMessage(decoded);
 #else
-        return peer.try_send(message.bytes);
+        return peer.TrySend(message.bytes);
 #endif
     }
     void failure(shm::ErrorCode ec) noexcept
     {
         std::fprintf(stderr, "echo session: %s\n", shm::ErrorCodeName(ec));
         stopping           = 2;
-        const auto stopped = peer.get_executor().context().stop();
+        const auto stopped = peer.GetExecutor().Context().Stop();
         if (stopped != shm::ErrorCode::kOk)
             stopping = 2;
     }
@@ -134,12 +134,12 @@ struct session
 int main(int argc, char** argv)
 {
     shm::io_context context;
-    const auto configured = context.set_busy_polling(argc > 2 && std::atoi(argv[2]) != 0);
+    const auto configured = context.SetBusyPolling(argc > 2 && std::atoi(argv[2]) != 0);
     if (configured != shm::ErrorCode::kOk)
         return 2;
     shm::acceptor listener(context);
     const shm::endpoint local(argc > 1 ? argv[1] : "/tmp/shm-async-echo.socket");
-    auto ec = listener.open(local);
+    auto ec = listener.Open(local);
     if (ec != shm::ErrorCode::kOk)
     {
         std::fprintf(stderr, "listen: %s\n", shm::ErrorCodeName(ec));
@@ -155,19 +155,19 @@ int main(int argc, char** argv)
         session.listener = &listener;
         session.accept();
     }
-    std::printf("listening on %s\n", local.path());
+    std::printf("listening on %s\n", local.Path());
     std::fflush(stdout);
-    ec                = context.run();
+    ec                = context.Run();
     const bool failed = stopping == 2;
     stopping          = 1;
-    const auto closed = listener.close();
+    const auto closed = listener.Close();
     for (auto& session : sessions)
     {
-        session.peer.close();
-        session.retry.cancel();
+        session.peer.Close();
+        session.retry.Cancel();
     }
-    const auto restart = context.restart();
-    const auto drained = restart == shm::ErrorCode::kOk ? context.run() : restart;
+    const auto restart = context.Restart();
+    const auto drained = restart == shm::ErrorCode::kOk ? context.Run() : restart;
     signal_context     = nullptr;
     return !failed && ec == shm::ErrorCode::kOk && closed == shm::ErrorCode::kOk && drained == shm::ErrorCode::kOk ? 0
                                                                                                                    : 1;

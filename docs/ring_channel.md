@@ -84,7 +84,7 @@ inline ErrorCode CreateMemfd(const char *name, std::size_t size,
 2. **`name` 参数仅用于调试**：出现在 `/proc/<pid>/fd/` 的符号链接中（如 `memfd:client_to_server`），便于通过 `ls -la /proc/<pid>/fd/` 排查问题，不影响功能。
 3. **`MFD_CLOEXEC | MFD_ALLOW_SEALING`**：`MFD_CLOEXEC` 只影响本进程 `exec` 时是否继承该 fd，不影响 `SCM_RIGHTS` 传递给其他进程，因此可以安全开启，防止 fd 泄露给子进程。未使用 `MFD_HUGETLB` 以保持通用性。
 4. **创建即封印（seal）**：`F_SEAL_SHRINK | F_SEAL_GROW` 使文件大小不可再变。否则恶意对端在握手后 `ftruncate` 缩小文件，接收方映射区域会因访问已被截断的页而触发 `SIGBUS`。seal 不影响已建立的可写映射。创建端在封印失败时返回错误；接收端在检查尺寸之前验证这两个 seal，拒绝未封印或仅部分封印的共享文件。
-5. **错误码而非异常**：`ftruncate` 失败时先 `close(fd)` 再返回错误码；成功时才把 fd 交给出参 `UniqueFd`。
+5. **错误码而非异常**：`ftruncate` 失败时先 `Close(fd)` 再返回错误码；成功时才把 fd 交给出参 `UniqueFd`。
 
 ### 2.4 在 RingChannel 中的使用
 
@@ -193,7 +193,7 @@ memfd_create() ──→ fd ──→ ftruncate(size) ──→ mmap(fd) ──�
               共享物理页 ←─────────────────── munmap() 时释放
 ```
 
-关键点：`close(fd)` 不会使已有的 mmap 映射失效。内核维护引用计数，只有所有映射都 `munmap` 且所有 fd 都关闭后，物理页才会被回收。
+关键点：`Close(fd)` 不会使已有的 mmap 映射失效。内核维护引用计数，只有所有映射都 `munmap` 且所有 fd 都关闭后，物理页才会被回收。
 
 ### 3.6 数据区镜像映射（MapMirrored）
 
@@ -506,7 +506,7 @@ uint64_t WritePos() const;    // 取基线：必须在读环之前调用
 uint64_t ReadPos() const;
 ```
 
-读方的标准循环（`shm::connection` 的 `drain_stream` 即是如此；busy 轮询模式下跳过 `PrepareWait`，直接回到自旋）：
+读方的标准循环（`shm::connection` 的 `DrainStream` 即是如此；busy 轮询模式下跳过 `PrepareWait`，直接回到自旋）：
 
 ```cpp
 do {
@@ -555,7 +555,7 @@ fd 表:                              fd 表:
 
 ### 6.2 fd_exchange：唯一的 SCM_RIGHTS 记录收发实现
 
-`detail/fd_exchange.hpp` 是握手记录的唯一实现，同步握手（`RingChannel::CreateRingChannel`）和增量握手（Asio 风格 `connection_state::progress_handshake`）共用同一条线上协议和同一份解析代码：
+`detail/fd_exchange.hpp` 是握手记录的唯一实现，同步握手（`RingChannel::CreateRingChannel`）和增量握手（Asio 风格 `connection_state::ProgressHandshake`）共用同一条线上协议和同一份解析代码：
 
 ```
 一条记录 = 256 字节：[tag u32][252 字节 0]，SCM_RIGHTS 只随第 1 个字节送达
@@ -575,7 +575,7 @@ class fd_exchange {
 };
 ```
 
-`send` 只在首片附加控制消息，`SOCK_STREAM` 短写时剩余字节用普通 `sendmsg` 补齐，保证对端流对齐；`MSG_NOSIGNAL` 使对端已关闭时返回 `EPIPE` 而不是 `SIGPIPE`。`receive` 在每一片上都携带控制缓冲，首片调用 `detail::TakeRightsFd` 解析 fd 并立即交给 `UniqueFd` 接管，后续片若再出现 `SCM_RIGHTS` 或 `MSG_CTRUNC` 则关闭多余 fd 并返回 `kProtocol`。短读时循环读满 256 字节，未收满前返回 `kWouldBlock`，不会把半条记录交给调用方。
+`Send()` 只在首片附加控制消息，`SOCK_STREAM` 短写时剩余字节用普通 `sendmsg` 补齐，保证对端流对齐；`MSG_NOSIGNAL` 使对端已关闭时返回 `EPIPE` 而不是 `SIGPIPE`。`Receive()` 在每一片上都携带控制缓冲，首片调用 `detail::TakeRightsFd` 解析 fd 并立即交给 `UniqueFd` 接管，后续片若再出现 `SCM_RIGHTS` 或 `MSG_CTRUNC` 则关闭多余 fd 并返回 `kProtocol`。短读时循环读满 256 字节，未收满前返回 `kWouldBlock`，不会把半条记录交给调用方。
 
 失败时已接收的 fd 由 `UniqueFd` 自动关闭，不会泄漏：
 
@@ -590,7 +590,7 @@ class fd_exchange {
 
 ### 6.4 FdTag 类型安全校验
 
-每次 fd 传递都附带一个 `FdTag` 标签，接收方在 `fd_exchange::receive` 读满记录后校验：
+每次 fd 传递都附带一个 `FdTag` 标签，接收方在 `fd_exchange::Receive` 读满记录后校验：
 
 ```cpp
 enum class FdTag : uint32_t
@@ -600,7 +600,7 @@ enum class FdTag : uint32_t
 };
 ```
 
-这防止握手时序错乱——如果客户端和服务端的发送/接收顺序不一致，`receive` 会立即返回 `kProtocol`（并关闭收到的 fd），而不是静默地把 eventfd 当作 memfd 使用（这会导致难以排查的内存损坏）。
+这防止握手时序错乱——如果客户端和服务端的发送/接收顺序不一致，`Receive()` 会立即返回 `kProtocol`（并关闭收到的 fd），而不是静默地把 eventfd 当作 memfd 使用（这会导致难以排查的内存损坏）。
 
 标签来自对端，不能证明 fd 的真实类型。通道握手还会检查通知 fd 的
 `O_NONBLOCK` 标志，并通过 `/proc/self/fd/<fd>` 校验内核类型为
@@ -649,7 +649,7 @@ SHM_IPC_REGISTER_POD(Heartbeat, 0x48425454)  // "HBTT"
 
 宏展开后特化 `TypeTag<Heartbeat>`，同时 `static_assert` 强制要求类型满足 `std::is_trivially_copyable_v`。未注册的类型在编译期即报错。
 
-`pod_message_codec<T>` / `protobuf_message_codec<T>` 是 Asio 风格 `connection` 使用的 codec：`start_receive(output, handler)` 解码到调用方持有的 `T` 对象（跨回调复用，无逐消息堆分配），`try_send_message(value)` 直接把编码结果写入 ring 预留空间。帧内字节不保证满足 `alignof(T)`，codec 以 `memcpy` 取出副本，不要直接转型；Protobuf 的解析仍由应用处理借用视图并检查返回值。自定义 codec 只需提供 `encoded_size` / `encode` / `decode`，且不得调用连接管理或收发方法。
+`pod_message_codec<T>` / `protobuf_message_codec<T>` 是 Asio 风格 `connection` 使用的 codec：`StartReceive(output, handler)` 解码到调用方持有的 `T` 对象（跨回调复用，无逐消息堆分配），`TrySendMessage(value)` 直接把编码结果写入 ring 预留空间。帧内字节不保证满足 `alignof(T)`，codec 以 `memcpy` 取出副本，不要直接转型；Protobuf 的解析仍由应用处理借用视图并检查返回值。自定义 codec 只需提供 `EncodedSize` / `Encode` / `Decode`，且不得调用连接管理或收发方法。
 
 ### 7.3 发送接口
 
@@ -865,15 +865,15 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 | 文件 | 职责 |
 | --- | --- |
 | `include/shm_ipc/async.hpp` | Asio 风格公共入口：`io_context` / `executor` / `acceptor` / `connection` / `steady_timer` / codec |
-| `include/shm_ipc/io_context.hpp` | `io_context` — 完成队列、executor、跨线程 `post`、busy 轮询；`executor` / `executor_work_guard` |
-| `include/shm_ipc/acceptor.hpp` | `acceptor` — Unix socket 监听，`async_accept` 非阻塞并行握手 |
-| `include/shm_ipc/connection.hpp` | `connection` — `async_connect` / `start_receive` / `try_send[_messages]` / `async_send` / `async_receive` |
-| `include/shm_ipc/steady_timer.hpp` | `steady_timer` — timerfd 封装，`async_wait` 只交付 `ErrorCode` |
+| `include/shm_ipc/io_context.hpp` | `io_context` — 完成队列、executor、跨线程 `Post()`、busy 轮询；`executor` / `executor_work_guard` |
+| `include/shm_ipc/acceptor.hpp` | `acceptor` — Unix socket 监听，`AsyncAccept` 非阻塞并行握手 |
+| `include/shm_ipc/connection.hpp` | `connection` — `AsyncConnect` / `StartReceive` / `TrySend[Messages]` / `AsyncSend` / `AsyncReceive` |
+| `include/shm_ipc/steady_timer.hpp` | `steady_timer` — timerfd 封装，`AsyncWait` 只交付 `ErrorCode` |
 | `include/shm_ipc/endpoint.hpp` | `endpoint` — Unix socket 路径校验 |
 | `include/shm_ipc/message_codec.hpp` | `pod_message_codec<T>` / `protobuf_message_codec<T>` |
 | `include/shm_ipc/buffer.hpp` | `const_buffer` / `mutable_buffer` / `message_view` |
 | `include/shm_ipc/detail/reactor.hpp` | poll 就绪分发，按注册身份快照查找对象 |
-| `include/shm_ipc/detail/connection_state.hpp` | 连接状态：非阻塞握手、`drain_stream` 收割、同步非阻塞发送、`kWouldBlock` 暂停/恢复 |
+| `include/shm_ipc/detail/connection_state.hpp` | 连接状态：非阻塞握手、`DrainStream` 收割、同步非阻塞发送、`kWouldBlock` 暂停/恢复 |
 | `include/shm_ipc/detail/fd_exchange.hpp` | 非阻塞的 256 字节 tagged `SCM_RIGHTS` 记录收发 |
 | `include/shm_ipc/detail/channel_access.hpp` | `connection_state` 访问 `RingChannel` 内部字段的桥接 |
 | `include/shm_ipc/error.hpp` | `ErrorCode` 统一错误码、`ErrnoToErrorCode` errno 归类 |
@@ -896,8 +896,8 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 socket 收发超时配置。`connection_options::handshake_timeout` 以毫秒表示，
 由 `int64` 持有，避免超过 INT32_MAX 的时间截断。
 
-接收快照跨环尾时，`drain_stream` 把两段拷贝到按需增长的回退缓冲后再解析；
-发送侧 `try_send_message` 的编码预留若因普通映射跨尾失败，同样回退到编码
+接收快照跨环尾时，`DrainStream` 把两段拷贝到按需增长的回退缓冲后再解析；
+发送侧 `TrySendMessage` 的编码预留若因普通映射跨尾失败，同样回退到编码
 缓冲和跨尾写入路径。回退缓冲分配失败返回 `kNoMemory` 并关闭连接。
 
 ### 读取所有权与重入
@@ -907,14 +907,14 @@ socket 收发超时配置。`connection_options::handshake_timeout` 以毫秒表
 不可复制。调用方应在 reader 销毁前提交最后一帧。
 
 消息回调收到的 `message_view` 只在回调期间有效；回调返回 `kWouldBlock`
-时该帧不被消费并进入暂停，等待 `resume_receive()`；其他非 `kOk` 返回值
+时该帧不被消费并进入暂停，等待 `ResumeReceive()`；其他非 `kOk` 返回值
 提交已消费前缀并关闭连接。回调内不能重入接收或替换当前订阅，但可以
-`try_send`、`pause_receive`、`stop_receive` 或 `close`；关闭或移动/销毁连接
+`TrySend`、`PauseReceive`、`StopReceive` 或 `Close()`；关闭或移动/销毁连接
 时，订阅状态引用保证当前回调内的视图有效。
 
-同一 `io_context` 不允许嵌套或并发 `run()`。已有 `run` 尚未完全退出时，
-再次调用返回 `kInvalidArgument`。`stop()` 只请求退出，运行守卫保证正常
-退出、错误码返回时都会释放，之后 `restart()` 可再次运行。
+同一 `io_context` 不允许嵌套或并发 `Run()`。已有 `Run()` 尚未完全退出时，
+再次调用返回 `kInvalidArgument`。`Stop()` 只请求退出，运行守卫保证正常
+退出、错误码返回时都会释放，之后 `Restart()` 可再次运行。
 
 ### 路径输入
 

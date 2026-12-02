@@ -542,20 +542,20 @@ class RingChannel
     ErrorCode SendLocalFds(int socket_fd, int* sys_errno, const detail::IoDeadline* deadline) const noexcept
     {
         detail::fd_exchange exchange;
-        auto ec = exchange.send(socket_fd, write_memfd_.Get(), FdTag::kMemfd, sys_errno, deadline);
+        auto ec = exchange.Send(socket_fd, write_memfd_.Get(), FdTag::kMemfd, sys_errno, deadline);
         if (ec != ErrorCode::kOk)
         {
             return ec;
         }
-        exchange.reset();
-        return exchange.send(socket_fd, notify_read_fd_.Get(), FdTag::kEventfd, sys_errno, deadline);
+        exchange.Reset();
+        return exchange.Send(socket_fd, notify_read_fd_.Get(), FdTag::kEventfd, sys_errno, deadline);
     }
 
     /// @brief 接收对端 fd：读环 memfd（mmap 挂载）+ "唤醒对端"的通知 eventfd
     ErrorCode RecvPeerFds(int socket_fd, int* sys_errno, const detail::IoDeadline* deadline) noexcept
     {
         detail::fd_exchange exchange;
-        auto ec = exchange.receive(socket_fd, FdTag::kMemfd, &read_memfd_, sys_errno, deadline);
+        auto ec = exchange.Receive(socket_fd, FdTag::kMemfd, &read_memfd_, sys_errno, deadline);
         if (ec != ErrorCode::kOk)
         {
             return ec;
@@ -563,8 +563,8 @@ class RingChannel
         ec = MapPeerRing(sys_errno);
         if (ec != ErrorCode::kOk)
             return ec;
-        exchange.reset();
-        ec = exchange.receive(socket_fd, FdTag::kEventfd, &notify_write_fd_, sys_errno, deadline);
+        exchange.Reset();
+        ec = exchange.Receive(socket_fd, FdTag::kEventfd, &notify_write_fd_, sys_errno, deadline);
         if (ec != ErrorCode::kOk)
             return ec;
         return ValidateNotifyEventfd(notify_write_fd_.Get(), sys_errno);

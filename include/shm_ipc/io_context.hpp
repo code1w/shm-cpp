@@ -67,12 +67,12 @@ class io_context
         }
     }
 
-    executor get_executor() noexcept;
-    ErrorCode status() const noexcept { return initialization_; }
-    bool stopped() const noexcept { return stopped_.load(std::memory_order_acquire); }
+    executor GetExecutor() noexcept;
+    ErrorCode Status() const noexcept { return initialization_; }
+    bool Stopped() const noexcept { return stopped_.load(std::memory_order_acquire); }
 
     [[nodiscard]]
-    ErrorCode set_busy_polling(bool enabled, uint32_t control_interval = 256) noexcept
+    ErrorCode SetBusyPolling(bool enabled, uint32_t control_interval = 256) noexcept
     {
         if (running_.load() || owner_work_ || work_.load() || !control_interval)
             return ErrorCode::kInvalidArgument;
@@ -80,16 +80,16 @@ class io_context
         control_interval_ = control_interval;
         return ErrorCode::kOk;
     }
-    bool busy_polling() const noexcept { return busy_; }
+    bool BusyPolling() const noexcept { return busy_; }
 
     [[nodiscard]]
-    ErrorCode stop() noexcept
+    ErrorCode Stop() noexcept
     {
         stopped_.store(true, std::memory_order_release);
-        return signal();
+        return Signal();
     }
     [[nodiscard]]
-    ErrorCode restart() noexcept
+    ErrorCode Restart() noexcept
     {
         if (running_.load(std::memory_order_acquire))
             return ErrorCode::kInvalidArgument;
@@ -98,7 +98,7 @@ class io_context
     }
 
     [[nodiscard]]
-    ErrorCode run(std::size_t* completed = nullptr, int* sys_errno = nullptr) noexcept
+    ErrorCode Run(std::size_t* completed = nullptr, int* sys_errno = nullptr) noexcept
     {
         bool expected = false;
         if (!running_.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
@@ -122,16 +122,16 @@ class io_context
         if (initialization_ != ErrorCode::kOk)
             return initialization_;
         uint32_t spins = 0;
-        while (!stopped())
+        while (!Stopped())
         {
-            collect_posted();
+            CollectPosted();
             // Include continuations queued by handlers, avoiding a reactor
             // syscall between every buffered message. The budget still bounds
             // re-posting chains and gives timers/control I/O a fair turn.
             std::size_t dispatched = 0;
-            while (dispatched < 256 && !stopped())
+            while (dispatched < 256 && !Stopped())
             {
-                auto* op = pop();
+                auto* op = Pop();
                 if (!op)
                     break;
                 const bool external = op->external;
@@ -144,41 +144,41 @@ class io_context
                 ++count;
                 ++dispatched;
             }
-            if (stopped())
+            if (Stopped())
                 break;
             if (!owner_work_ && !work_.load(std::memory_order_acquire))
             {
                 stopped_.store(true, std::memory_order_release);
                 break;
             }
-            auto ec = reactor_.snapshot(wake_fd_.Get());
+            auto ec = reactor_.Snapshot(wake_fd_.Get());
             if (ec != ErrorCode::kOk)
                 return ec;
-            const auto retry = reactor_.probe();
-            const bool ready = has_ready();
+            const auto retry = reactor_.Probe();
+            const bool ready = HasReady();
             if (busy_ && !dispatched && retry != detail::probe_status::ready && ++spins < control_interval_)
                 continue;
             spins = 0;
             // Probes may change fd interests or unregister watches.
-            ec = reactor_.snapshot(wake_fd_.Get());
+            ec = reactor_.Snapshot(wake_fd_.Get());
             if (ec != ErrorCode::kOk)
                 return ec;
-            ec = reactor_.wait(busy_ || ready || retry == detail::probe_status::ready ? 0
+            ec = reactor_.Wait(busy_ || ready || retry == detail::probe_status::ready ? 0
                                : retry == detail::probe_status::retry_later           ? 1
                                                                                       : -1,
                                sys_errno);
             if (ec != ErrorCode::kOk)
                 return ec;
-            if (reactor_.wake_ready())
-                drain_wake();
-            reactor_.dispatch();
+            if (reactor_.WakeReady())
+                DrainWake();
+            reactor_.Dispatch();
         }
         return ErrorCode::kOk;
     }
 
     template <class F>
     [[nodiscard]]
-    ErrorCode post(F&& function) noexcept
+    ErrorCode Post(F&& function) noexcept
     {
         using stored = std::decay_t<F>;
         static_assert(std::is_nothrow_invocable_r_v<void, stored&>, "posted handler must be noexcept");
@@ -208,11 +208,11 @@ class io_context
             detail::spin_guard lock(lock_);
             // Signal before publication while holding the queue lock. The run
             // thread cannot consume the signal without also seeing this node.
-            ec = signal();
+            ec = Signal();
             if (ec == ErrorCode::kOk)
             {
                 work_.fetch_add(1);
-                append_unlocked(op);
+                AppendUnlocked(op);
             }
         }
         if (ec != ErrorCode::kOk)
@@ -228,7 +228,7 @@ class io_context
     friend struct detail::connection_state;
     // Internal operation and reactor services. These do not invoke handlers.
     template <class T, class... Args>
-    T* make_operation(Args&&... args) noexcept
+    T* MakeOperation(Args&&... args) noexcept
     {
         static_assert(std::is_nothrow_constructible_v<T, Args&&...>, "operation storage must be noexcept");
         static_assert(std::is_nothrow_destructible_v<T>, "operation destruction must be noexcept");
@@ -237,8 +237,8 @@ class io_context
             op->destroy = [](io_context&, detail::async_operation* p) noexcept { delete static_cast<T*>(p); };
         return op;
     }
-    void begin_operation() noexcept { ++owner_work_; }
-    void complete(detail::async_operation* op, ErrorCode ec) noexcept
+    void BeginOperation() noexcept { ++owner_work_; }
+    void Complete(detail::async_operation* op, ErrorCode ec) noexcept
     {
         op->result = ec;
         op->next   = nullptr;
@@ -249,14 +249,14 @@ class io_context
         local_tail_ = op;
     }
     [[nodiscard]]
-    ErrorCode watch(detail::reactor_watch& w) noexcept
+    ErrorCode Watch(detail::reactor_watch& w) noexcept
     {
-        return initialization_ == ErrorCode::kOk ? reactor_.attach(w) : initialization_;
+        return initialization_ == ErrorCode::kOk ? reactor_.Attach(w) : initialization_;
     }
-    void unwatch(detail::reactor_watch& w) noexcept { reactor_.detach(w); }
+    void Unwatch(detail::reactor_watch& w) noexcept { reactor_.Detach(w); }
 
  private:
-    void append_unlocked(detail::async_operation* op) noexcept
+    void AppendUnlocked(detail::async_operation* op) noexcept
     {
         op->next = nullptr;
         if (ready_tail_)
@@ -265,7 +265,7 @@ class io_context
             ready_head_ = op;
         ready_tail_ = op;
     }
-    detail::async_operation* pop() noexcept
+    detail::async_operation* Pop() noexcept
     {
         auto* op = local_head_;
         if (op)
@@ -276,7 +276,7 @@ class io_context
         }
         return op;
     }
-    void collect_posted() noexcept
+    void CollectPosted() noexcept
     {
         detail::spin_guard lock(lock_);
         if (!ready_head_)
@@ -288,7 +288,7 @@ class io_context
         local_tail_ = ready_tail_;
         ready_head_ = ready_tail_ = nullptr;
     }
-    bool has_ready() noexcept
+    bool HasReady() noexcept
     {
         if (local_head_)
             return true;
@@ -296,7 +296,7 @@ class io_context
         return ready_head_ != nullptr;
     }
     [[nodiscard]]
-    ErrorCode signal() noexcept
+    ErrorCode Signal() noexcept
     {
         if (!wake_fd_)
             return initialization_;
@@ -310,7 +310,7 @@ class io_context
             return ErrorCode::kOk;
         return n < 0 ? ErrnoToErrorCode(errno) : ErrorCode::kSystem;
     }
-    void drain_wake() noexcept
+    void DrainWake() noexcept
     {
         uint64_t count;
         ssize_t n;
@@ -338,12 +338,12 @@ class executor
 {
  public:
     explicit executor(io_context& context) noexcept : context_(&context) {}
-    io_context& context() const noexcept { return *context_; }
+    io_context& Context() const noexcept { return *context_; }
     template <class F>
     [[nodiscard]]
-    ErrorCode post(F&& f) const noexcept
+    ErrorCode Post(F&& f) const noexcept
     {
-        return context_->post(std::forward<F>(f));
+        return context_->Post(std::forward<F>(f));
     }
 
  private:
@@ -352,7 +352,7 @@ class executor
 class executor_work_guard
 {
  public:
-    explicit executor_work_guard(executor executor) noexcept : context_(&executor.context())
+    explicit executor_work_guard(executor executor) noexcept : context_(&executor.Context())
     {
         context_->work_.fetch_add(1, std::memory_order_release);
     }
@@ -361,29 +361,29 @@ class executor_work_guard
     executor_work_guard(executor_work_guard&& other) noexcept : context_(std::exchange(other.context_, nullptr)) {}
     ~executor_work_guard()
     {
-        const auto ec = reset();
+        const auto ec = Reset();
         (void)ec;
     }
     [[nodiscard]]
-    ErrorCode reset() noexcept
+    ErrorCode Reset() noexcept
     {
         if (!context_)
             return ErrorCode::kOk;
         auto* context = std::exchange(context_, nullptr);
         context->work_.fetch_sub(1, std::memory_order_release);
-        return context->signal();
+        return context->Signal();
     }
 
  private:
     io_context* context_;
 };
-inline executor_work_guard make_work_guard(executor executor) noexcept { return executor_work_guard(executor); }
-inline executor io_context::get_executor() noexcept { return executor(*this); }
+inline executor_work_guard MakeWorkGuard(executor executor) noexcept { return executor_work_guard(executor); }
+inline executor io_context::GetExecutor() noexcept { return executor(*this); }
 template <class F>
 [[nodiscard]]
-ErrorCode post(executor executor, F&& f) noexcept
+ErrorCode Post(executor executor, F&& f) noexcept
 {
-    return executor.post(std::forward<F>(f));
+    return executor.Post(std::forward<F>(f));
 }
 
 }  // namespace shm
