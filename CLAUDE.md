@@ -14,7 +14,7 @@ cmake .. -DCMAKE_BUILD_TYPE=Release
 make -j$(nproc)
 ```
 
-产物包含静态库 `libshm_ipc.a`：`common` / `error` / `reactor` / `acceptor` / `connection` / `detail/fd_exchange` 的非模板实现编译进库；模板部分（`ringbuf.h` / `ring_channel.h` / `frame_reader.h` / `codec.h` / `message_codec.h`）仍为纯头文件，新增 `.cc` 时必须同步加进 `CMakeLists.txt` 的源文件列表（不使用 glob）。
+产物包含静态库 `libshm_ipc.a`：`common` / `error` / `channel` / `reactor` / `acceptor` / `connection` / `detail/fd_exchange` 的非模板实现编译进库；模板部分（`ringbuf.h` / `ring_channel.h` / `frame_reader.h` / `codec.h` / `message_codec.h`）仍为纯头文件，新增 `.cc` 时必须同步加进 `CMakeLists.txt` 的源文件列表（不使用 glob）。
 
 拆分的实测代价：batch=1 持平，batch 1–64 吞吐比 header-only 低约 4%（交替 4 轮区间不重叠）。已排除热路径被移出头文件、静态库存在热路径符号副本、LTO 三种解释；硬件计数器两版几乎一致，差异归因于代码布局。热路径函数（`TryReceiveBatch` / `Publish` / `ReserveSend` / `CheckPeer` / `ArmWait`）必须留在头文件，否则会再叠加一次真实的调用开销。
 
@@ -56,7 +56,8 @@ Benchmark memo (2026-12-01): do not measure or report SHM eventfd any more. SHM 
 
 ```
 include/shm_ipc/
-  reactor.h / .cc   — readiness 多路复用：Channel（fd + events + revents）+ Reactor（Wait 不调用用户代码）
+  channel.h / .cc  — 一个 fd 的就绪订阅（fd + events + revents），取值函数 inline
+  reactor.h / .cc  — readiness 多路复用：Wait 只回填 revents，不调用用户代码
   acceptor.h / .cc  — 监听 Unix socket，TryAccept 非阻塞握手（ConnectionOptions::handshake_timeout）
   connection.h / .cc — 可移动连接：Connect / TryReceive[Batch] / TrySend[Messages] / ReserveSend+CommitSend / Progress / Attach
                         （数据面在 .h 里 inline，握手与生命周期在 .cc）

@@ -88,7 +88,8 @@ make -j$(nproc)
 shm-cpp/
 ├── CMakeLists.txt / build.sh
 ├── include/shm_ipc/
-│   ├── reactor.h / reactor.cc       # readiness 多路复用（Channel + Reactor）
+│   ├── channel.h / channel.cc     # 一个 fd 的就绪订阅
+│   ├── reactor.h / reactor.cc     # readiness 多路复用
 │   ├── acceptor.h / acceptor.cc     # 监听与非阻塞 accept
 │   ├── connection.h / connection.cc # 通道；数据面在 .h 里保持 inline
 │   ├── message_codec.h     # PodMessageCodec<T> / ProtobufMessageCodec<T>
@@ -158,7 +159,7 @@ shm-cpp/
 |------|--------|------|
 | `RingBuf<Capacity>` | `ringbuf.h` | 无锁字节环形缓冲区，Capacity 为数据区大小（2 的幂，默认 8MB） |
 | `RingChannel<Capacity>` | `ring_channel.h` | 封装一对 RingBuf + memfd 创建 + fd 交换握手 |
-| `Reactor` / `Acceptor` / `Connection` | `reactor.h` 等 | readiness 控制面：poll 驱动的就绪分发、非阻塞握手、批量收割与批量发布 |
+| `Channel` / `Reactor` / `Acceptor` / `Connection` | `channel.h` / `reactor.h` 等 | readiness 控制面：poll 驱动的就绪分发、非阻塞握手、批量收割与批量发布 |
 | `UniqueFd` | `common.h` | RAII 文件描述符 |
 | `MmapRegion` | `common.h` | RAII mmap 映射区 |
 | `FdExchange` | `detail/fd_exchange.h` | 握手用的 256 字节 tagged `SCM_RIGHTS` 记录收发（同步/增量握手共用） |

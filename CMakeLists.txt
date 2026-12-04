@@ -18,6 +18,7 @@ endif()
 add_library(shm_ipc STATIC
     include/shm_ipc/common.cc
     include/shm_ipc/error.cc
+    include/shm_ipc/channel.cc
     include/shm_ipc/reactor.cc
     include/shm_ipc/acceptor.cc
     include/shm_ipc/connection.cc
