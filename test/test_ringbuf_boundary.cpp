@@ -41,6 +41,7 @@
 #include <thread>
 #include <vector>
 #include <poll.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -407,6 +408,16 @@ void TestBatchWriterMisc()
 }
 
 // =========================================================================
+// 死亡测试的子进程在触发断言前关闭 core dump：断言本身是预期结果，
+// 不需要在工作目录留下 core 文件。
+void DisableCoreDump()
+{
+    rlimit limit{};
+    limit.rlim_cur = 0;
+    limit.rlim_max = 0;
+    (void)::setrlimit(RLIMIT_CORE, &limit);
+}
+
 // 测试 7（死亡测试）：CommitRead 越界提交必须触发 assert
 // =========================================================================
 
@@ -422,6 +433,7 @@ void TestCommitReadOverrunAssert()
     }
     if (pid == 0)
     {
+        DisableCoreDump();
         void* shm    = AllocShm();
         char buf[10] = {};
         (void)SmallRing::TryWrite(shm, buf, 10);
@@ -454,6 +466,7 @@ void TestRewindOverrunAssert()
     }
     if (pid == 0)
     {
+        DisableCoreDump();
         void* shm = AllocShm();
         SmallRing::BatchWriter b(shm);
         char buf[10] = {};
