@@ -1,6 +1,6 @@
 #ifndef SHM_BENCH_CONTROLLED_MESSAGE_HPP
 #define SHM_BENCH_CONTROLLED_MESSAGE_HPP
-#include <shm_ipc/message_codec.hpp>
+#include <shm_ipc/message_codec.h>
 #ifdef SHM_BENCH_PROTOBUF
 #include "chain_bench.pb.h"
 using BenchmarkMessage                         = chain_bench_pb::Rpc;
@@ -37,7 +37,7 @@ inline bool matching_payload(const BenchmarkMessage& a, const BenchmarkMessage& 
            std::memcmp(a.payload().data(), b.payload().data(), a.payload().size()) == 0;
 }
 #else
-#include "echo_message.hpp"
+#include "echo_message.h"
 using BenchmarkMessage                         = EchoMessage;
 using BenchmarkCodec                           = shm::PodMessageCodec<BenchmarkMessage>;
 inline constexpr size_t kBenchmarkEncodedBytes = 1028;

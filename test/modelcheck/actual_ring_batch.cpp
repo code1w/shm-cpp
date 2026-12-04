@@ -1,5 +1,5 @@
 // Production BatchWriter commits two separate stores with one publication.
-#include <shm_ipc/ringbuf.hpp>
+#include <shm_ipc/ringbuf.h>
 #include <pthread.h>
 #include <cassert>
 extern "C" void __VERIFIER_assume(int);

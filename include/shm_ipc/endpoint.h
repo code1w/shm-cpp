@@ -1,6 +1,6 @@
-#ifndef SHM_IPC_ENDPOINT_HPP_
-#define SHM_IPC_ENDPOINT_HPP_
-#include "common.hpp"
+#ifndef SHM_IPC_ENDPOINT_H_
+#define SHM_IPC_ENDPOINT_H_
+#include "common.h"
 
 namespace shm {
 class Endpoint

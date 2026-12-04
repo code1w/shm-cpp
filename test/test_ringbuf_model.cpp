@@ -1,6 +1,6 @@
 // Sequential refinement tests. The oracle holds logical byte sequences and
 // non-wrapping operation totals; it does not implement ring indexing.
-#include "ringbuf_test_fixture.hpp"
+#include "ringbuf_test_fixture.h"
 #include <algorithm>
 #include <deque>
 #include <memory>

@@ -1,10 +1,10 @@
-#ifndef SHM_IPC_MESSAGE_CODEC_HPP_
-#define SHM_IPC_MESSAGE_CODEC_HPP_
+#ifndef SHM_IPC_MESSAGE_CODEC_H_
+#define SHM_IPC_MESSAGE_CODEC_H_
 #include <cstring>
 #include <limits>
-#include "buffer.hpp"
-#include "error.hpp"
-#include "message_header.hpp"
+#include "buffer.h"
+#include "error.h"
+#include "message_header.h"
 
 namespace shm {
 template <class T>

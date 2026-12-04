@@ -1,13 +1,13 @@
 /**
- * @file common.hpp
+ * @file common.h
  * @brief RAII 封装与 IPC 辅助工具（C++17，纯头文件）
  *
  * 本文件所有接口均不抛显式异常：失败时返回 shm::ErrorCode，系统调用
  * 的 errno 通过可选的 int* sys_errno 出参返回。
  */
 
-#ifndef SHM_IPC_COMMON_HPP_
-#define SHM_IPC_COMMON_HPP_
+#ifndef SHM_IPC_COMMON_H_
+#define SHM_IPC_COMMON_H_
 
 #include <fcntl.h>
 #include <poll.h>
@@ -30,8 +30,8 @@
 #include <string_view>
 #include <utility>
 
-#include "detail/non_copyable.hpp"
-#include "error.hpp"
+#include "detail/non_copyable.h"
+#include "error.h"
 
 namespace shm {
 
@@ -673,4 +673,4 @@ inline ErrorCode ConnectUnixSocket(std::string_view path, UniqueFd* out, int* sy
 
 }  // namespace shm
 
-#endif  // SHM_IPC_COMMON_HPP_
+#endif  // SHM_IPC_COMMON_H_

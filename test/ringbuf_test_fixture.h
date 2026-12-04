@@ -1,6 +1,6 @@
 #pragma once
-#include <shm_ipc/common.hpp>
-#include <shm_ipc/ringbuf.hpp>
+#include <shm_ipc/common.h>
+#include <shm_ipc/ringbuf.h>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>

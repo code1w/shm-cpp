@@ -1,5 +1,5 @@
 /**
- * @file connection.hpp
+ * @file connection.h
  * @brief 一条已握手的双向通道（readiness 模型，无回调）
  *
  * 握手由 Reactor 驱动：Connect 发起非阻塞连接并交换 SCM_RIGHTS，之后每次
@@ -9,26 +9,26 @@
  * 等待 Reactor。数据面沿用批量收割与批量发布，快路径不产生系统调用。
  */
 
-#ifndef SHM_IPC_CONNECTION_HPP_
-#define SHM_IPC_CONNECTION_HPP_
+#ifndef SHM_IPC_CONNECTION_H_
+#define SHM_IPC_CONNECTION_H_
 
 #include <sys/timerfd.h>
 
 #include <chrono>
 #include <cstring>
 
-#include "buffer.hpp"
-#include "codec.hpp"
-#include "common.hpp"
-#include "detail/channel_access.hpp"
-#include "detail/fd_exchange.hpp"
-#include "detail/non_copyable.hpp"
-#include "endpoint.hpp"
-#include "error.hpp"
-#include "message_codec.hpp"
-#include "message_header.hpp"
-#include "reactor.hpp"
-#include "ring_channel.hpp"
+#include "buffer.h"
+#include "codec.h"
+#include "common.h"
+#include "detail/channel_access.h"
+#include "detail/fd_exchange.h"
+#include "detail/non_copyable.h"
+#include "endpoint.h"
+#include "error.h"
+#include "message_codec.h"
+#include "message_header.h"
+#include "reactor.h"
+#include "ring_channel.h"
 
 namespace shm {
 
@@ -747,4 +747,4 @@ class Connection : public detail::NonCopyable
     bool send_reserved_     = false;  ///< 是否有未提交的预留
 };
 }  // namespace shm
-#endif  // SHM_IPC_CONNECTION_HPP_
+#endif  // SHM_IPC_CONNECTION_H_

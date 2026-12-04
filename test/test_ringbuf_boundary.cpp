@@ -28,8 +28,8 @@
  * 无测试框架，abort() 失败，打印 "=== TEST PASSED ===" 成功。
  */
 
-#include <shm_ipc/common.hpp>
-#include <shm_ipc/ringbuf.hpp>
+#include <shm_ipc/common.h>
+#include <shm_ipc/ringbuf.h>
 
 #include <csignal>
 #include <cstdint>

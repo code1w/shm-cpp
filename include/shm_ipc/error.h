@@ -1,13 +1,13 @@
 /**
- * @file error.hpp
+ * @file error.h
  * @brief 公共错误码；新版异步操作通过返回值和完成回调交付错误。
  *
  * 系统调用可通过可选的 sys_errno 出参保留 errno。新版存储使用
  * 不抛异常的分配，失败返回 kNoMemory；不依赖异常捕获转换错误码。
  */
 
-#ifndef SHM_IPC_ERROR_HPP_
-#define SHM_IPC_ERROR_HPP_
+#ifndef SHM_IPC_ERROR_H_
+#define SHM_IPC_ERROR_H_
 
 #include <cerrno>
 #include <cstdint>
@@ -118,4 +118,4 @@ inline std::string ErrorCodeMessage(ErrorCode ec, int sys_errno = 0)
 
 }  // namespace shm
 
-#endif  // SHM_IPC_ERROR_HPP_
+#endif  // SHM_IPC_ERROR_H_

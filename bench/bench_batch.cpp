@@ -14,7 +14,7 @@
  *   Flush 时 store write_pos），不论批内多少次写入
  */
 
-#include <shm_ipc/ring_channel.hpp>
+#include <shm_ipc/ring_channel.h>
 
 #include <algorithm>
 #include <array>

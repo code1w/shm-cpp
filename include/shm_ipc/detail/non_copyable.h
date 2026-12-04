@@ -1,5 +1,5 @@
-#ifndef SHM_IPC_DETAIL_NON_COPYABLE_HPP_
-#define SHM_IPC_DETAIL_NON_COPYABLE_HPP_
+#ifndef SHM_IPC_DETAIL_NON_COPYABLE_H_
+#define SHM_IPC_DETAIL_NON_COPYABLE_H_
 
 namespace shm::detail {
 /// @brief 禁止拷贝的混入基类，同 muduo::noncopyable。

@@ -18,9 +18,9 @@
  * 使用 fork + socketpair，与 bench_shm.cpp 相同的进程隔离方式。
  */
 
-#include <shm_ipc/codec.hpp>
-#include <shm_ipc/frame_reader.hpp>
-#include <shm_ipc/ring_channel.hpp>
+#include <shm_ipc/codec.h>
+#include <shm_ipc/frame_reader.h>
+#include <shm_ipc/ring_channel.h>
 
 #include <cstdint>
 #include <cstdio>

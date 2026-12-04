@@ -9,9 +9,9 @@
 //  8. 与裸 RingChannel 通道互通（对端使用 CreateRingChannel + FrameReader）
 //  9. 零拷贝发送：ReserveSend 直接写入环内空间，CommitSend 后对端收到同样字节
 // 10. 零拷贝状态机：重复预留、未预留提交、放弃、关闭时丢弃、与批量帧交错、环满
-#include <shm_ipc/acceptor.hpp>
-#include <shm_ipc/connection.hpp>
-#include <shm_ipc/reactor.hpp>
+#include <shm_ipc/acceptor.h>
+#include <shm_ipc/connection.h>
+#include <shm_ipc/reactor.h>
 
 #include <sys/socket.h>
 #include <sys/wait.h>

@@ -3,9 +3,9 @@
 // 2. eventfd 可读时对应 channel 报告就绪，未就绪的 channel 保持不变
 // 3. 注销后不再维护就绪状态，重复 Attach 被拒绝
 // 4. 移动已注册的 channel 会自动注销
-#include <shm_ipc/common.hpp>
-#include <shm_ipc/ring_channel.hpp>
-#include <shm_ipc/reactor.hpp>
+#include <shm_ipc/common.h>
+#include <shm_ipc/ring_channel.h>
+#include <shm_ipc/reactor.h>
 
 #include <sys/eventfd.h>
 #include <unistd.h>

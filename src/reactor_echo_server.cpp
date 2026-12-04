@@ -6,9 +6,9 @@
 // 注意容器选择：Connection 内部持有侵入式注册的 Channel，被移动时会自动从
 // Reactor 注销。放进会扩容移动元素的容器（std::vector）后必须重新 Attach；
 // 这里用 std::deque，它在 push_back 时不移动已有元素。
-#include <shm_ipc/acceptor.hpp>
-#include <shm_ipc/connection.hpp>
-#include <shm_ipc/reactor.hpp>
+#include <shm_ipc/acceptor.h>
+#include <shm_ipc/connection.h>
+#include <shm_ipc/reactor.h>
 
 #include <array>
 #include <csignal>

@@ -1,4 +1,4 @@
-#include "../bench/random_batch.hpp"
+#include "../bench/random_batch.h"
 #include <array>
 #include <cstdio>
 

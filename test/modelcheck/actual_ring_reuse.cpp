@@ -1,6 +1,6 @@
 // Initially full production ring. Reader consumes byte 0.
 // Writer must acquire reclaimed space before reusing byte 0.
-#include <shm_ipc/ringbuf.hpp>
+#include <shm_ipc/ringbuf.h>
 #include <pthread.h>
 #include <cassert>
 extern "C" void __VERIFIER_assume(int);

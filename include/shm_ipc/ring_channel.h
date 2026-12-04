@@ -1,5 +1,5 @@
 /**
- * @file ring_channel.hpp
+ * @file ring_channel.h
  * @brief 双向共享内存环形通道（C++17）
  *
  * 封装一对字节流环形缓冲区（一写一读），并包含 memfd 创建、
@@ -10,8 +10,8 @@
  * 两端必须保持共享 eventfd 的 O_NONBLOCK 属性，不得修改其阻塞模式。
  */
 
-#ifndef SHM_IPC_RING_CHANNEL_HPP_
-#define SHM_IPC_RING_CHANNEL_HPP_
+#ifndef SHM_IPC_RING_CHANNEL_H_
+#define SHM_IPC_RING_CHANNEL_H_
 
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -19,10 +19,10 @@
 
 #include <cerrno>
 
-#include "common.hpp"
-#include "detail/fd_exchange.hpp"
-#include "error.hpp"
-#include "ringbuf.hpp"
+#include "common.h"
+#include "detail/fd_exchange.h"
+#include "error.h"
+#include "ringbuf.h"
 
 namespace shm {
 
@@ -506,4 +506,4 @@ using DefaultRingChannel = RingChannel<>;
 
 }  // namespace shm
 
-#endif  // SHM_IPC_RING_CHANNEL_HPP_
+#endif  // SHM_IPC_RING_CHANNEL_H_

@@ -1,14 +1,14 @@
 // readiness 模型的回显客户端示例。
 //
 // 用法：./reactor_echo_client [socket 路径] [消息条数]
-#include <shm_ipc/connection.hpp>
-#include <shm_ipc/reactor.hpp>
+#include <shm_ipc/connection.h>
+#include <shm_ipc/reactor.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
-#include "../bench/echo_message.hpp"
+#include "../bench/echo_message.h"
 
 int main(int argc, char** argv)
 {

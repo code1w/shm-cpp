@@ -1,5 +1,5 @@
 /**
- * @file reactor.hpp
+ * @file reactor.h
  * @brief readiness 多路复用器（C++17，纯头文件）
  *
  * Reactor 只回答"哪些 fd 就绪了"，不调用任何用户代码：Wait 返回后由调用方
@@ -10,8 +10,8 @@
  * 移动时会自动从 Reactor 注销，避免 Reactor 持有旧地址。
  */
 
-#ifndef SHM_IPC_REACTOR_HPP_
-#define SHM_IPC_REACTOR_HPP_
+#ifndef SHM_IPC_REACTOR_H_
+#define SHM_IPC_REACTOR_H_
 
 #include <poll.h>
 
@@ -19,8 +19,8 @@
 #include <cstdint>
 #include <new>
 
-#include "detail/non_copyable.hpp"
-#include "error.hpp"
+#include "detail/non_copyable.h"
+#include "error.h"
 
 namespace shm {
 
@@ -300,4 +300,4 @@ inline Reactor::~Reactor()
     delete[] identities_;
 }
 }  // namespace shm
-#endif  // SHM_IPC_REACTOR_HPP_
+#endif  // SHM_IPC_REACTOR_H_

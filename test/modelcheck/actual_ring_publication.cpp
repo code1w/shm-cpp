@@ -1,6 +1,6 @@
 // Execute the production header, not its C11 translation. Byte size is kept
 // small for event-graph tractability; full geometry has separate model tests.
-#include <shm_ipc/ringbuf.hpp>
+#include <shm_ipc/ringbuf.h>
 #include <pthread.h>
 #include <cassert>
 extern "C" void __VERIFIER_assume(int);

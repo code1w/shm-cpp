@@ -1,6 +1,6 @@
-#ifndef SHM_IPC_DETAIL_FD_EXCHANGE_HPP_
-#define SHM_IPC_DETAIL_FD_EXCHANGE_HPP_
-#include "../common.hpp"
+#ifndef SHM_IPC_DETAIL_FD_EXCHANGE_H_
+#define SHM_IPC_DETAIL_FD_EXCHANGE_H_
+#include "../common.h"
 
 namespace shm::detail {
 // The single implementation of the 256-byte tagged SCM_RIGHTS record used by the

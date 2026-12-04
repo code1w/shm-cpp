@@ -6,7 +6,7 @@
  * 父进程为客户端（测量 RTT）。采用忙轮询以获得最低延迟。
  */
 
-#include <shm_ipc/ring_channel.hpp>
+#include <shm_ipc/ring_channel.h>
 
 #include <array>
 #include <cstdint>

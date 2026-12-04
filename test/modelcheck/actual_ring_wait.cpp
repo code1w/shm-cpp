@@ -1,5 +1,5 @@
 // Calls the production wait/notify methods. Initialized header is a precondition.
-#include <shm_ipc/ringbuf.hpp>
+#include <shm_ipc/ringbuf.h>
 #include <pthread.h>
 #include <cassert>
 using Ring=shm::RingBuf<1024>;

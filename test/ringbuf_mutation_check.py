@@ -11,7 +11,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 output = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.mkdtemp(prefix="ring-mutations-"))
 output.mkdir(parents=True, exist_ok=True)
-source = (root / "include/shm_ipc/ringbuf.hpp").read_text()
+source = (root / "include/shm_ipc/ringbuf.h").read_text()
 mutations = {
     "publish_before_flush": ("        w_ += len;", "        w_ += len;\n        hdr_->write_pos.store(w_, std::memory_order_release);"),
     "cancel_publishes": ("        w_            = w_start_;", "        hdr_->write_pos.store(w_, std::memory_order_release);\n        w_            = w_start_;"),
@@ -23,7 +23,7 @@ for name, (before, after) in mutations.items():
     assert before in source, name
     variant = output / name
     (variant / "shm_ipc").mkdir(parents=True, exist_ok=True)
-    (variant / "shm_ipc/ringbuf.hpp").write_text(source.replace(before, after, 1))
+    (variant / "shm_ipc/ringbuf.h").write_text(source.replace(before, after, 1))
     binary = variant / "test_model"
     subprocess.run(["c++", "-std=c++17", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-pedantic",
                     "-I" + str(variant), "-I" + str(root / "include"),

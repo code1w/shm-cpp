@@ -1,18 +1,18 @@
 /**
- * @file frame_reader.hpp
+ * @file frame_reader.h
  * @brief 零拷贝帧读取器，从 RingChannel 字节流中提取完整 [MsgHeader][payload] 帧
  */
 
-#ifndef SHM_IPC_FRAME_READER_HPP_
-#define SHM_IPC_FRAME_READER_HPP_
+#ifndef SHM_IPC_FRAME_READER_H_
+#define SHM_IPC_FRAME_READER_H_
 
 #include <cstdint>
 #include <cstring>
 #include <vector>
 #include <utility>
 
-#include "codec.hpp"
-#include "ring_channel.hpp"
+#include "codec.h"
+#include "ring_channel.h"
 
 namespace shm {
 
@@ -230,4 +230,4 @@ class FrameReader
 
 }  // namespace shm
 
-#endif  // SHM_IPC_FRAME_READER_HPP_
+#endif  // SHM_IPC_FRAME_READER_H_

@@ -1,5 +1,5 @@
-#ifndef SHM_IPC_BUFFER_HPP_
-#define SHM_IPC_BUFFER_HPP_
+#ifndef SHM_IPC_BUFFER_H_
+#define SHM_IPC_BUFFER_H_
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>

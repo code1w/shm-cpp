@@ -45,7 +45,7 @@ add("actual_publish_relaxed","actual_ring_publication.cpp",negative=True,mutatio
 add("actual_reclaim_relaxed","actual_ring_reuse.cpp",negative=True,mutation="reclamation")
 add("actual_space_relaxed","actual_ring_reuse.cpp",negative=True,mutation="space")
 add("actual_batch_publish_relaxed","actual_ring_batch.cpp",negative=True,mutation="batch_publication")
-header=(root/"include/shm_ipc/ringbuf.hpp").read_text()
+header=(root/"include/shm_ipc/ringbuf.h").read_text()
 results=[]
 with tempfile.TemporaryDirectory(prefix="shm-rc11-") as temp:
     for name,source,defines,negative,mutation in cases:
@@ -66,9 +66,9 @@ with tempfile.TemporaryDirectory(prefix="shm-rc11-") as temp:
                 assert before in header
                 after=before.replace("memory_order_release","memory_order_relaxed").replace("memory_order_acquire","memory_order_relaxed")
                 modified=header.replace(before,after)
-            (variant/"ringbuf.hpp").write_text(modified)
+            (variant/"ringbuf.h").write_text(modified)
             patch=difflib.unified_diff(header.splitlines(True),modified.splitlines(True),
-                fromfile="production/ringbuf.hpp",tofile=name+"/ringbuf.hpp")
+                fromfile="production/ringbuf.h",tofile=name+"/ringbuf.h")
             (out/(name+".header.patch")).write_text("".join(patch))
             flags.append("-I"+str(variant.parent))
         flags.extend(["-I"+str(root/"include")]+defines)
@@ -88,6 +88,6 @@ with tempfile.TemporaryDirectory(prefix="shm-rc11-") as temp:
             (out/"results.json").write_text(json.dumps(results,indent=2)+"\n")
             raise RuntimeError("Unexpected model result; inspect "+str(out/(name+".log")))
 (out/"results.json").write_text(json.dumps(results,indent=2)+"\n")
-paths=sorted((root/"test/modelcheck").glob("*.c"))+sorted((root/"test/modelcheck").glob("*.cpp"))+[root/"test/modelcheck/run.py",root/"include/shm_ipc/ringbuf.hpp"]
+paths=sorted((root/"test/modelcheck").glob("*.c"))+sorted((root/"test/modelcheck").glob("*.cpp"))+[root/"test/modelcheck/run.py",root/"include/shm_ipc/ringbuf.h"]
 (out/"sources.sha256").write_text("".join(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+str(p.relative_to(root))+"\n" for p in paths))
 print("All",len(results),"checks matched expectations")

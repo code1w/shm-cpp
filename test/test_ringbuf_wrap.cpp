@@ -17,8 +17,8 @@
  * 无测试框架，abort() 失败，打印 "=== TEST PASSED ===" 成功。
  */
 
-#include <shm_ipc/ringbuf.hpp>
-#include <shm_ipc/codec.hpp>
+#include <shm_ipc/ringbuf.h>
+#include <shm_ipc/codec.h>
 
 #include <cstdint>
 #include <cstdio>

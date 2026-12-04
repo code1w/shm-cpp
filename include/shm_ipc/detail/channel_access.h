@@ -1,6 +1,6 @@
-#ifndef SHM_IPC_DETAIL_CHANNEL_ACCESS_HPP_
-#define SHM_IPC_DETAIL_CHANNEL_ACCESS_HPP_
-#include "../ring_channel.hpp"
+#ifndef SHM_IPC_DETAIL_CHANNEL_ACCESS_H_
+#define SHM_IPC_DETAIL_CHANNEL_ACCESS_H_
+#include "../ring_channel.h"
 
 namespace shm::detail {
 template <std::size_t Capacity>

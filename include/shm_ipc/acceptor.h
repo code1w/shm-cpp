@@ -1,11 +1,11 @@
 /**
- * @file acceptor.hpp
+ * @file acceptor.h
  * @brief 监听 Unix socket 并以非阻塞方式接受连接（readiness 模型）
  */
 
-#ifndef SHM_IPC_ACCEPTOR_HPP_
-#define SHM_IPC_ACCEPTOR_HPP_
-#include "connection.hpp"
+#ifndef SHM_IPC_ACCEPTOR_H_
+#define SHM_IPC_ACCEPTOR_H_
+#include "connection.h"
 
 namespace shm {
 /// @brief 监听 Unix socket，readiness 就绪后由调用方 TryAccept

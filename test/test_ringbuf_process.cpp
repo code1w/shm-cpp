@@ -1,7 +1,7 @@
 // Targeted Linux process tests, not a weak-memory proof. Control UDS schedules
 // selected boundary orderings; race mode does not synchronize after publication.
-#include "ringbuf_test_fixture.hpp"
-#include <shm_ipc/ring_channel.hpp>
+#include "ringbuf_test_fixture.h"
+#include <shm_ipc/ring_channel.h>
 #include <dirent.h>
 #include <fstream>
 #include <string>

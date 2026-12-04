@@ -1,5 +1,5 @@
 /**
- * @file codec.hpp
+ * @file codec.h
  * @brief 通用消息编解码器（C++17，纯头文件）
  *
  * 纯字节流 codec：只负责 [MsgHeader 8B][payload NB] 帧的编解码和传输。
@@ -23,16 +23,16 @@
  *   - seq u32：消息序列号
  */
 
-#ifndef SHM_IPC_CODEC_HPP_
-#define SHM_IPC_CODEC_HPP_
+#ifndef SHM_IPC_CODEC_H_
+#define SHM_IPC_CODEC_H_
 
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
 
-#include "ring_channel.hpp"
+#include "ring_channel.h"
 
-#include "message_header.hpp"
+#include "message_header.h"
 
 namespace shm {
 
@@ -170,4 +170,4 @@ int Send(RingChannel<Cap>& ch, const void* payload, uint32_t payload_len, uint32
 
 }  // namespace shm
 
-#endif  // SHM_IPC_CODEC_HPP_
+#endif  // SHM_IPC_CODEC_H_

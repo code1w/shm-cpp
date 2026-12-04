@@ -5,8 +5,8 @@
 //
 // 负载与口径：1KiB 消息、随机 batch、
 // 每条消息记录发出到收到自身回声的时间，输出同一份 JSON 字段。
-#include <shm_ipc/connection.hpp>
-#include <shm_ipc/reactor.hpp>
+#include <shm_ipc/connection.h>
+#include <shm_ipc/reactor.h>
 
 #include <array>
 #include <chrono>
@@ -14,8 +14,8 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "controlled_message.hpp"
-#include "random_batch.hpp"
+#include "controlled_message.h"
+#include "random_batch.h"
 
 using E = shm::ErrorCode;
 

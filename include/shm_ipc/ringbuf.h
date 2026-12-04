@@ -1,9 +1,9 @@
 /**
- * @file ringbuf.hpp
+ * @file ringbuf.h
  * @brief 字节级无锁 SPSC 环形缓冲区（C++17）
  *
  * 纯字节流环形缓冲区，无消息帧头、无哨兵、无对齐填充。
- * 消息边界由上层（codec.hpp）管理。
+ * 消息边界由上层（codec.h）管理。
  *
  * 内存布局：
  * @code
@@ -19,8 +19,8 @@
  * 读取同理。无需哨兵标记。
  */
 
-#ifndef SHM_IPC_RINGBUF_HPP_
-#define SHM_IPC_RINGBUF_HPP_
+#ifndef SHM_IPC_RINGBUF_H_
+#define SHM_IPC_RINGBUF_H_
 
 #include <atomic>
 #include <cassert>
@@ -669,4 +669,4 @@ using DefaultRingBuf = RingBuf<>;
 
 }  // namespace shm
 
-#endif  // SHM_IPC_RINGBUF_HPP_
+#endif  // SHM_IPC_RINGBUF_H_

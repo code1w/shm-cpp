@@ -1,5 +1,5 @@
-#ifndef SHM_IPC_MESSAGE_HEADER_HPP_
-#define SHM_IPC_MESSAGE_HEADER_HPP_
+#ifndef SHM_IPC_MESSAGE_HEADER_H_
+#define SHM_IPC_MESSAGE_HEADER_H_
 #include <cstdint>
 #include <type_traits>
 
