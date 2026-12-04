@@ -98,11 +98,10 @@ class SteadyTimer
         }
         if (ec == ErrorCode::kOk)
         {
-            watch_.fd     = timer.Get();
-            watch_.events = POLLIN;
-            watch_.object = this;
-            watch_.ready  = [](void* p, short events) noexcept { static_cast<SteadyTimer*>(p)->OnReady(events); };
-            ec            = context_.Watch(watch_);
+            channel_.SetFd(timer.Get());
+            channel_.EnableReading();
+            channel_.Bind<SteadyTimer, &SteadyTimer::HandleRead>(this);
+            ec = context_.Watch(channel_);
         }
         if (ec != ErrorCode::kOk)
         {
@@ -116,7 +115,8 @@ class SteadyTimer
     }
 
  private:
-    void OnReady(short events) noexcept
+    // timerfd 可读即到期；读走计数值后交付唯一的完成结果。
+    void HandleRead(short events) noexcept
     {
         if (!pending_)
             return;
@@ -139,14 +139,14 @@ class SteadyTimer
     void Finish(ErrorCode ec) noexcept
     {
         auto* op = std::exchange(pending_, nullptr);
-        context_.Unwatch(watch_);
+        context_.Unwatch(channel_);
         fd_.Reset();
         context_.Complete(op, ec);
     }
     IoContext& context_;
     ClockType::time_point expiry_ = ClockType::now();
     UniqueFd fd_;
-    detail::ReactorWatch watch_;
+    detail::Channel channel_;
     detail::AsyncOperation* pending_ = nullptr;
     bool valid_expiry_               = true;
 };

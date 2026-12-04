@@ -267,13 +267,13 @@ class IoContext
         local_tail_ = op;
     }
     [[nodiscard]]
-    ErrorCode Watch(detail::ReactorWatch& w) noexcept
+    ErrorCode Watch(detail::Channel& channel) noexcept
     {
-        return initialization_ == ErrorCode::kOk ? reactor_.Attach(w) : initialization_;
+        return initialization_ == ErrorCode::kOk ? reactor_.Attach(channel) : initialization_;
     }
-    void Unwatch(detail::ReactorWatch& w) noexcept
+    void Unwatch(detail::Channel& channel) noexcept
     {
-        reactor_.Detach(w);
+        reactor_.Detach(channel);
     }
 
  private:

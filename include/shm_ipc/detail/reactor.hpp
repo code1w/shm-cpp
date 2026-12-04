@@ -7,28 +7,11 @@
 #include <new>
 #include <utility>
 #include "../error.hpp"
+#include "channel.hpp"
 
 namespace shm::detail {
-enum class probe_status
-{
-    idle,
-    retry_later,
-    ready
-};
-
-// Intrusive subscriptions: the I/O object owns the slot, the reactor owns only
-// its identity. Dispatch snapshots identities rather than object addresses.
-struct ReactorWatch
-{
-    ReactorWatch* next                    = nullptr;
-    uint64_t id                           = 0;
-    int fd                                = -1;
-    short events                          = 0;
-    void* object                          = nullptr;
-    void (*ready)(void*, short) noexcept  = nullptr;
-    probe_status (*probe)(void*) noexcept = nullptr;
-};
-
+// Intrusive subscriptions: the I/O object owns the Channel, the reactor owns
+// only its identity. Dispatch snapshots identities rather than object addresses.
 class Reactor
 {
  public:
@@ -42,26 +25,26 @@ class Reactor
     }
 
     [[nodiscard]]
-    ErrorCode Attach(ReactorWatch& watch) noexcept
+    ErrorCode Attach(Channel& channel) noexcept
     {
-        if (watch.id || watch.fd < 0 || !watch.ready || !next_id_)
+        if (channel.id_ || channel.fd_ < 0 || !channel.ready_ || !next_id_)
             return ErrorCode::kInvalidArgument;
-        watch.id   = next_id_++;
-        watch.next = head_;
-        head_      = &watch;
+        channel.id_   = next_id_++;
+        channel.next_ = head_;
+        head_         = &channel;
         ++size_;
         return ErrorCode::kOk;
     }
 
-    void Detach(ReactorWatch& watch) noexcept
+    void Detach(Channel& channel) noexcept
     {
-        for (auto** link = &head_; *link; link = &(*link)->next)
+        for (auto** link = &head_; *link; link = &(*link)->next_)
         {
-            if (*link != &watch)
+            if (*link != &channel)
                 continue;
-            *link      = watch.next;
-            watch.id   = 0;
-            watch.next = nullptr;
+            *link          = channel.next_;
+            channel.id_    = 0;
+            channel.next_  = nullptr;
             --size_;
             return;
         }
@@ -89,10 +72,10 @@ class Reactor
             capacity_   = capacity;
         }
         count_ = 0;
-        for (auto* w = head_; w; w = w->next)
+        for (auto* w = head_; w; w = w->next_)
         {
-            pollfds_[count_]      = {w->fd, w->events, 0};
-            identities_[count_++] = w->id;
+            pollfds_[count_]      = {w->fd_, w->events_, 0};
+            identities_[count_++] = w->id_;
         }
         pollfds_[count_]      = {wake_fd, POLLIN, 0};
         identities_[count_++] = 0;
@@ -106,9 +89,9 @@ class Reactor
         for (std::size_t i = 0; i + 1 < count_; ++i)
         {
             auto* w = Find(identities_[i]);
-            if (w && w->probe)
+            if (w && w->probe_)
             {
-                const auto result = w->probe(w->object);
+                const auto result = w->probe_(w->object_);
                 if (result > retry)
                     retry = result;
             }
@@ -140,19 +123,19 @@ class Reactor
                 continue;
             auto* w = Find(identities_[i]);
             if (w)
-                w->ready(w->object, pollfds_[i].revents);
+                w->ready_(w->object_, pollfds_[i].revents);
         }
     }
 
  private:
-    ReactorWatch* Find(uint64_t id) noexcept
+    Channel* Find(uint64_t id) noexcept
     {
-        for (auto* w = head_; w; w = w->next)
-            if (w->id == id)
+        for (auto* w = head_; w; w = w->next_)
+            if (w->id_ == id)
                 return w;
         return nullptr;
     }
-    ReactorWatch* head_ = nullptr;
+    Channel* head_ = nullptr;
     uint64_t next_id_   = 1;
     std::size_t size_ = 0, capacity_ = 0, count_ = 0;
     pollfd* pollfds_      = nullptr;

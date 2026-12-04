@@ -54,9 +54,9 @@ struct ConnectionState
     explicit ConnectionState(IoContext& c) noexcept : context(c) {}
     ~ConnectionState()
     {
-        context.Unwatch(socket_watch);
-        context.Unwatch(notify_watch);
-        context.Unwatch(timeout_watch);
+        context.Unwatch(socket_channel);
+        context.Unwatch(notify_channel);
+        context.Unwatch(timeout_channel);
         delete[] fallback;
         delete[] write_buffer;
     }
@@ -99,9 +99,9 @@ struct ConnectionState
         closed      = true;
         established = false;
         terminal    = ec;
-        context.Unwatch(socket_watch);
-        context.Unwatch(notify_watch);
-        context.Unwatch(timeout_watch);
+        context.Unwatch(socket_channel);
+        context.Unwatch(notify_channel);
+        context.Unwatch(timeout_channel);
         socket.Reset();
         timeout.Reset();
         exchange.Reset();
@@ -125,11 +125,10 @@ struct ConnectionState
         side                   = role;
         stage                  = 0;
         socket_connect_pending = connect_pending;
-        socket_watch.fd        = socket.Get();
-        socket_watch.events    = connect_pending ? POLLOUT : Interest();
-        socket_watch.object    = this;
-        socket_watch.ready = [](void* p, short events) noexcept { static_cast<ConnectionState*>(p)->OnSocket(events); };
-        auto ec            = context.Watch(socket_watch);
+        socket_channel.SetFd(socket.Get());
+        socket_channel.SetEvents(connect_pending ? POLLOUT : Interest());
+        socket_channel.Bind<ConnectionState, &ConnectionState::HandleSocket>(this);
+        auto ec = context.Watch(socket_channel);
         if (ec != ErrorCode::kOk)
             return ec;
         timeout.Reset(::timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC));
@@ -140,13 +139,10 @@ struct ConnectionState
         spec.it_value.tv_nsec = (budget.count() % 1000) * 1000000;
         if (::timerfd_settime(timeout.Get(), 0, &spec, nullptr) < 0)
             return ErrnoToErrorCode(errno);
-        timeout_watch.fd     = timeout.Get();
-        timeout_watch.events = POLLIN;
-        timeout_watch.object = this;
-        timeout_watch.ready  = [](void* p, short) noexcept {
-            static_cast<ConnectionState*>(p)->Close(ErrorCode::kTimeout);
-        };
-        ec = context.Watch(timeout_watch);
+        timeout_channel.SetFd(timeout.Get());
+        timeout_channel.EnableReading();
+        timeout_channel.Bind<ConnectionState, &ConnectionState::HandleTimeout>(this);
+        ec = context.Watch(timeout_channel);
         if (ec != ErrorCode::kOk)
             return ec;
         if (!socket_connect_pending)
@@ -176,7 +172,7 @@ struct ConnectionState
                            : exchange.Receive(socket.Get(), tag, &received);
             if (ec == ErrorCode::kWouldBlock)
             {
-                socket_watch.events = Interest();
+                socket_channel.SetEvents(Interest());
                 return;
             }
             if (ec == ErrorCode::kOk && !send)
@@ -191,18 +187,12 @@ struct ConnectionState
         }
         if (!connecting)
             return;
-        context.Unwatch(timeout_watch);
+        context.Unwatch(timeout_channel);
         timeout.Reset();
-        notify_watch.fd     = channel.NotifyReadFd();
-        notify_watch.events = POLLIN;
-        notify_watch.object = this;
-        notify_watch.ready  = [](void* p, short events) noexcept {
-            auto* s = static_cast<ConnectionState*>(p);
-            if (events & POLLIN)
-                DefaultRingChannel::DrainNotify(s->channel.NotifyReadFd());
-            s->Progress(true);
-        };
-        auto ec = context.Watch(notify_watch);
+        notify_channel.SetFd(channel.NotifyReadFd());
+        notify_channel.EnableReading();
+        notify_channel.Bind<ConnectionState, &ConnectionState::HandleNotify>(this);
+        auto ec = context.Watch(notify_channel);
         if (ec != ErrorCode::kOk)
         {
             Close(ec);
@@ -210,13 +200,31 @@ struct ConnectionState
         }
         if (context.BusyPolling())
             channel.SetReaderPolling();
-        socket_watch.events = POLLIN;
-        socket_watch.probe  = [](void* p) noexcept { return static_cast<ConnectionState*>(p)->Progress(true); };
-        established         = true;
+        socket_channel.EnableReading();
+        socket_channel.BindProbe<ConnectionState, &ConnectionState::Poll>(this);
+        established = true;
         FinishConnect(ErrorCode::kOk);
     }
 
-    void OnSocket(short events) noexcept
+    // busy 轮询探针：与就绪分发共用同一套推进逻辑，并交付流消息。
+    probe_status Poll() noexcept
+    {
+        return Progress(true);
+    }
+    // 对端 eventfd 通知：读走计数值后立即收割，再由 Progress 推进其余工作。
+    void HandleNotify(short events) noexcept
+    {
+        if (events & POLLIN)
+            DefaultRingChannel::DrainNotify(channel.NotifyReadFd());
+        Progress(true);
+    }
+    // 握手总期限到期，整个连接以超时终止。
+    void HandleTimeout(short) noexcept
+    {
+        Close(ErrorCode::kTimeout);
+    }
+
+    void HandleSocket(short events) noexcept
     {
         if (connecting)
         {
@@ -526,7 +534,7 @@ struct ConnectionState
     ErrorCode terminal = ErrorCode::kNotInitialized;
     UniqueFd socket, timeout;
     DefaultRingChannel channel;
-    ReactorWatch socket_watch, notify_watch, timeout_watch;
+    Channel socket_channel, notify_channel, timeout_channel;
     ConnectOperation* connecting = nullptr;
     ReadOperation* reading       = nullptr;
     WriteOperation* writing      = nullptr;

@@ -56,11 +56,10 @@ class Acceptor
             CleanupPath();
             return ec;
         }
-        watch_.fd     = fd.Get();
-        watch_.events = 0;
-        watch_.object = this;
-        watch_.ready  = [](void* p, short) noexcept { static_cast<Acceptor*>(p)->OnReady(); };
-        ec            = context_.Watch(watch_);
+        channel_.SetFd(fd.Get());
+        channel_.DisableAll();
+        channel_.Bind<Acceptor, &Acceptor::HandleRead>(this);
+        ec = context_.Watch(channel_);
         if (ec != ErrorCode::kOk)
         {
             fd.Reset();
@@ -79,7 +78,7 @@ class Acceptor
     ErrorCode Close() noexcept
     {
         Cancel();
-        context_.Unwatch(watch_);
+        context_.Unwatch(channel_);
         socket_.Reset();
         return CleanupPath();
     }
@@ -123,7 +122,7 @@ class Acceptor
                     *link = op->accept_next;
                     break;
                 }
-            self->watch_.events = self->WaitingAccept() ? POLLIN : 0;
+            self->channel_.SetEvents(self->WaitingAccept() ? POLLIN : 0);
             op->acceptor_owner  = nullptr;
             op->detach_acceptor = nullptr;
         };
@@ -131,14 +130,15 @@ class Acceptor
         pending_                = op;
         op->handshake_timeout   = options.handshake_timeout;
         peer.state_->connecting = op;
-        watch_.events           = POLLIN;
+        channel_.EnableReading();
         context_.BeginOperation();
-        OnReady();
+        HandleRead(0);
         return ErrorCode::kOk;
     }
 
  private:
-    void OnReady() noexcept
+    // 监听 socket 可读：为每个尚未拿到 fd 的 accept 取一个连接并开始握手。
+    void HandleRead(short) noexcept
     {
         while (auto* op = WaitingAccept())
         {
@@ -159,7 +159,7 @@ class Acceptor
             if (ec != ErrorCode::kOk)
                 state->Close(ec);
         }
-        watch_.events = 0;
+        channel_.DisableAll();
     }
     detail::ConnectOperation* WaitingAccept() noexcept
     {
@@ -194,7 +194,7 @@ class Acceptor
     dev_t device_   = 0;
     ino_t inode_    = 0;
     bool owns_path_ = false;
-    detail::ReactorWatch watch_;
+    detail::Channel channel_;
     detail::ConnectOperation* pending_ = nullptr;
 };
 }  // namespace shm
