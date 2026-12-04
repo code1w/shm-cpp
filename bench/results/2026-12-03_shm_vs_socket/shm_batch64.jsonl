@@ -1,3 +1,0 @@
-{"rpc_s":3046634.948,"messages":30466363,"seconds":10.000004438,"p50_ns":7040,"p99_ns":13312,"samples":475475,"batch_mean":32.495340,"prefix_count":256,"prefix_hash":15474383629961914889}
-{"rpc_s":3037689.717,"messages":30376914,"seconds":10.000005542,"p50_ns":6976,"p99_ns":13184,"samples":474097,"batch_mean":32.495629,"prefix_count":256,"prefix_hash":15474383629961914889}
-{"rpc_s":3102968.604,"messages":31029688,"seconds":10.000000632,"p50_ns":6912,"p99_ns":12928,"samples":484376,"batch_mean":32.498762,"prefix_count":256,"prefix_hash":15474383629961914889}

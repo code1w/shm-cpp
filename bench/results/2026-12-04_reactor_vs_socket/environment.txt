@@ -1,0 +1,9 @@
+date: 2026-12-04 17:10 CST
+kernel: 3.10.0-1160.el7.x86_64
+cpu: Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz
+cpus: 64 logical; server taskset -c 9, client taskset -c 13
+governor: powersave
+compiler: 11.2.0
+build: Release, -O2 -DNDEBUG
+git: 1b4dd828 refactor!: 删除 IoContext，控制面改为 readiness 模型
+binaries: bench_socket (1024B), bench_reactor_server + bench_reactor_echo (SHM busy, EchoMessage 1028B)

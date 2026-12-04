@@ -11,7 +11,7 @@
 - **双向通信** — 每个连接包含两个独立环形缓冲区，分别用于收发
 - **多客户端** — `Acceptor` 监听 Unix socket，每个被接受的 `Connection` 拥有独立的缓冲区对（backlog 默认 16）
 - **编译期可配置** — 环形缓冲区容量为模板参数（默认 8MB），支持编译期特化
-- **Asio 风格异步接口** — `IoContext` / `Acceptor` / `Connection` / `SteadyTimer`，控制面基于 `poll` + `timerfd`，无信号依赖；数据面持续订阅、批量收割，可选 busy 轮询
+- **readiness 接口** — `Reactor` / `Acceptor` / `Connection`：Reactor 报告哪些 fd 就绪，调用方决定做什么；没有回调、没有事件循环、没有完成队列
 - **Header-only** — 库部分为纯头文件，通过 CMake INTERFACE target 引入即可使用
 
 ## 原理文档
@@ -22,7 +22,7 @@
 
 ## 异步控制面与批量数据面
 
-新增 `<shm_ipc/async.hpp>`：使用 `IoContext`、`Acceptor`、`Connection` 和 `SteadyTimer`，连接、接受、定时器通过异步完成回调处理成功、失败、超时和取消。数据面通过 `StartReceive` 持续订阅、连续处理消息并批量提交读游标，不再逐消息排队完成操作。`TrySendMessages` 支持 POD / Protobuf 数组或消息指针数组，直接编码多帧后统一发布，并返回已提交前缀长度。连接握手真正非阻塞；POD/Protobuf codec 与传输分离，新增接口使用错误码和不抛异常的存储。
+公共接口是 readiness 模型：`Reactor::Wait` 只把就绪状态写回各 `Channel`，由调用方查询后决定做什么，没有回调、没有事件循环、没有完成队列。数据面通过 `TryReceiveBatch` 批量收割（一次 `Peek`、循环解析、一次 `CommitRead`），`TrySendMessages` 支持 POD / Protobuf 数组或消息指针数组，直接编码多帧后统一发布，并返回已提交前缀长度。连接握手真正非阻塞；POD/Protobuf codec 与传输分离，全部接口使用错误码和不抛异常的存储。
 
 ```sh
 cmake -S . -B build-async -DCMAKE_BUILD_TYPE=Release
@@ -32,7 +32,7 @@ cmake --build build-async --target async_echo_server async_echo_client
 ./build-async/async_echo_client /tmp/shm-async-echo.socket 10000
 ```
 
-[接口与生命周期约定](docs/asio_refactor.md)说明缓冲区所有权、完成时机、跨线程投递和同步非阻塞快路径。仓库只保留这一套上层接口；`ring_channel.hpp` / `codec.hpp` 等裸通道层仍可直接使用（见下文"API 用法"）。
+[接口与生命周期约定](docs/reactor.md)说明缓冲区所有权、握手推进、就绪状态与批量收发语义。仓库只保留这一套上层接口；`ring_channel.hpp` / `codec.hpp` 等裸通道层仍可直接使用（见下文"API 用法"）。
 
 ## 系统要求
 
@@ -54,15 +54,15 @@ make -j$(nproc)
 
 通道通知使用非阻塞 eventfd（`EFD_NONBLOCK | EFD_CLOEXEC`），握手标签为 `kEventfd`。已放弃 Unix datagram socketpair 通知方案；使用该方案的旧客户端和服务端需要同步升级。`NotifyReadFd()` 用于 poll，`RingChannel::DrainNotify()` 一次读取合并计数，返回值不能视为消息数。
 
-共享 eventfd 通过 SCM_RIGHTS 传递，两端共享其 file status flags。通信双方必须保持 `O_NONBLOCK`，不得通过 `F_SETFL` 清除该属性；握手只校验当时的属性，不提供握手后对端改属性的隔离。此版本采用遵守协议的可信对端模型。`shm::Connection` 的接收路径对每段连续可读快照解析全部完整帧，默认每轮最多投递 `ReceiveOptions::max_messages_per_turn`（256）条消息后把控制权交回 `IoContext`，0 表示读到环空；`reader_wait` 按需通知继续保留，busy 轮询模式下读方不睡眠。
+共享 eventfd 通过 SCM_RIGHTS 传递，两端共享其 file status flags。通信双方必须保持 `O_NONBLOCK`，不得通过 `F_SETFL` 清除该属性；握手只校验当时的属性，不提供握手后对端改属性的隔离。此版本采用遵守协议的可信对端模型。`shm::Connection` 的接收路径对每段连续可读快照解析全部完整帧，一次 `TryReceiveBatch` 最多填充调用方给的数组；`reader_wait` 按需通知继续保留，busy 轮询模式下读方不睡眠。
 
-握手由 `Acceptor::AsyncAccept` / `Connection::AsyncConnect` 发起，每条连接独立执行并受 `ConnectionOptions::handshake_timeout`（默认 5 秒）约束；`Close()` / `Cancel()` / 析构会取消在途操作而不调用应用回调。定时器由 `SteadyTimer` 封装非阻塞 timerfd，业务回调只收到 `ErrorCode`，不接触 fd。
+握手由 `Acceptor::TryAccept` / `Connection::Connect` 发起，每条连接独立执行并受 `ConnectionOptions::handshake_timeout`（默认 5 秒）约束；握手由就绪驱动，每次 socket 就绪调用一次 `Progress()`，`HandshakeDone()` 为 true 后即可收发。
 
 边界回归由 `./build/test_async_connection`、`./build/test_batched_receive`、`./build/test_batched_send` 覆盖握手超时、错误 memfd 尺寸、满环背压、借用视图有效期与裸通道互通。可通过 `-DSHM_IPC_SANITIZE=address,undefined` 构建 sanitizer 检查。
 
 ## 连接调用约定
 
-`shm::Connection` 是单线程、可移动的连接对象：所有收发与连接管理在其所属 `IoContext` 线程执行，未完成操作会钉住连接状态，析构时取消等待中的操作而不调用应用代码。`StartReceive` 只注册一次，正常消息由数据收割路径直接投递，只有终止通知经过完成队列；消息回调返回 `ErrorCode` 且必须 `noexcept`，回调内可以 `TrySend`、`PauseReceive`、`StopReceive` 或 `Close()`，但不能重入接收或替换正在执行的订阅。
+`shm::Connection` 是可移动的连接对象：析构即关闭。收发都是非阻塞的，环空或环满返回 `kWouldBlock`，由调用方决定重试还是等待 `Reactor::Wait`。借用视图只在下一次 `TryReceive` 之前有效。连接内部的 `Channel` 是侵入式注册对象，移动会自动从 Reactor 注销，放进会扩容移动元素的容器后必须重新 `Attach`。
 
 `TrySendMessage` / `TrySendMessages` 是同步非阻塞快路径：`kWouldBlock` 表示环空间不足或已有未完成发送，批量接口通过 `committed` 返回已提交前缀，已提交的消息不能重发。codec 只负责编解码，不能调用连接管理或收发方法。
 
@@ -88,7 +88,7 @@ make -j$(nproc)
 shm-cpp/
 ├── CMakeLists.txt / build.sh
 ├── include/shm_ipc/
-│   ├── async.hpp             # Asio 风格公共入口（IoContext / Acceptor / Connection / SteadyTimer）
+│   ├── reactor.hpp           # readiness 多路复用（Channel + Reactor）
 │   ├── io_context.hpp        # 完成队列、Executor、busy 轮询
 │   ├── acceptor.hpp / connection.hpp / steady_timer.hpp / endpoint.hpp
 │   ├── message_codec.hpp     # PodMessageCodec<T> / ProtobufMessageCodec<T>
@@ -158,7 +158,7 @@ shm-cpp/
 |------|--------|------|
 | `RingBuf<Capacity>` | `ringbuf.hpp` | 无锁字节环形缓冲区，Capacity 为数据区大小（2 的幂，默认 8MB） |
 | `RingChannel<Capacity>` | `ring_channel.hpp` | 封装一对 RingBuf + memfd 创建 + fd 交换握手 |
-| `IoContext` / `Acceptor` / `Connection` / `SteadyTimer` | `io_context.hpp` 等 | Asio 风格异步控制面：poll 驱动的就绪分发、完成队列、非阻塞握手、timerfd 定时器 |
+| `Reactor` / `Acceptor` / `Connection` | `reactor.hpp` 等 | readiness 控制面：poll 驱动的就绪分发、非阻塞握手、批量收割与批量发布 |
 | `UniqueFd` | `common.hpp` | RAII 文件描述符 |
 | `MmapRegion` | `common.hpp` | RAII mmap 映射区 |
 | `FdExchange` | `detail/fd_exchange.hpp` | 握手用的 256 字节 tagged `SCM_RIGHTS` 记录收发（同步/增量握手共用） |
@@ -197,33 +197,65 @@ ch.WritableBytes();                  // 写端剩余字节数
 LargeChannel::kMaxWriteSize;         // 编译期常量：单条消息最大载荷
 ```
 
-### 使用 Asio 风格接口
+### 使用 readiness 接口
 
 ```cpp
-#include <shm_ipc/async.hpp>
+#include <shm_ipc/acceptor.hpp>
+#include <shm_ipc/reactor.hpp>
 
-shm::IoContext context;
-const auto configured = context.SetBusyPolling(true); // 可选：busy 轮询，默认每 256 轮检查一次控制 fd
+shm::Reactor reactor;
+shm::Acceptor acceptor;
+const auto listened = acceptor.Open(shm::Endpoint("/tmp/shm-echo.socket"));
+acceptor.Attach(reactor);
 
-shm::SteadyTimer timer(context);
-timer.ExpiresAfter(std::chrono::milliseconds(200));
-const auto waited = timer.AsyncWait([](shm::ErrorCode) noexcept {
-    // 定时逻辑 ...
-});
+std::deque<shm::Connection> peers;   // deque 不会移动已有元素，Channel 的注册地址保持稳定
+while (running)
+{
+    reactor.Wait(-1);                // 阻塞到任一 fd 就绪
+    if (acceptor.ReadReady())
+    {
+        shm::Connection peer;
+        if (acceptor.TryAccept(&peer) == shm::ErrorCode::kOk)
+        {
+            peer.Attach(reactor);
+            peers.push_back(std::move(peer));
+        }
+    }
+    for (auto& peer : peers)
+    {
+        if (!peer.HandshakeDone())
+        {
+            peer.Progress();         // 握手由就绪驱动，每次就绪推进一次
+            continue;
+        }
+        if (!peer.ReadReady())
+            continue;
+        std::array<shm::MessageView, 256> views;
+        std::size_t count = 0;
+        if (peer.TryReceiveBatch(views.data(), views.size(), &count) == shm::ErrorCode::kOk)
+            for (std::size_t i = 0; i < count; ++i)
+                peer.TrySend(views[i].bytes);   // echo
+    }
+}
+```
 
-shm::Connection peer(context);
-const auto connected = peer.AsyncConnect(shm::Endpoint("/tmp/shm-async-echo.socket"),
-                                          [&](shm::ErrorCode result) noexcept {
-    if (result != shm::ErrorCode::kOk)
-        return;
-    const auto received = peer.StartReceive(
-        [&](shm::ErrorCode, shm::MessageView view) noexcept -> shm::ErrorCode {
-            return peer.TrySend(view.bytes); // echo
-        });
-    (void)received;
-});
+客户端：
 
-const auto run = context.run();
+```cpp
+shm::Reactor reactor;
+shm::Connection peer;
+const auto connected = peer.Connect(shm::Endpoint("/tmp/shm-echo.socket"));
+peer.Attach(reactor);
+while (!peer.HandshakeDone())
+{
+    peer.Progress();
+    reactor.Wait(1);
+}
+
+peer.TrySend(shm::Buffer(payload, size));
+shm::MessageView view;
+if (peer.TryReceive(&view) == shm::ErrorCode::kOk)
+    use(view.bytes);
 ```
 
 ### 直接使用环形缓冲区

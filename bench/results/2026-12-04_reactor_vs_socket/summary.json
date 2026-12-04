@@ -1,0 +1,34 @@
+{
+ "date": "2026-12-04",
+ "message_bytes": 1024,
+ "server_cpu": 9,
+ "client_cpu": 13,
+ "socket_1024b": {
+  "rpc_s": 437103,
+  "rtt_ns": 8742,
+  "mbps_bidir": 223.42
+ },
+ "readiness_batch1": {
+  "rpc_s": 1018177,
+  "p50_ns": 728,
+  "p99_ns": 1024
+ },
+ "readiness_batch64": {
+  "rpc_s": 2954189,
+  "p50_ns": 8064,
+  "p99_ns": 15744
+ },
+ "async_baseline_batch1": {
+  "rpc_s": 957596,
+  "p50_ns": 928,
+  "p99_ns": 1536
+ },
+ "async_baseline_batch64": {
+  "rpc_s": 2961061,
+  "p50_ns": 7232,
+  "p99_ns": 13696
+ },
+ "speedup_vs_socket": 2.3303,
+ "throughput_change_batch1": 1.0632,
+ "throughput_change_batch64": 0.9977
+}
