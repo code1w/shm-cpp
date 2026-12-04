@@ -571,7 +571,7 @@ struct ConnectionState
     ErrorCode terminal = ErrorCode::kNotInitialized;
     UniqueFd socket, timeout;
     DefaultRingChannel channel;
-    Channel socket_channel, notify_channel, timeout_channel;
+    ReactorChannel socket_channel, notify_channel, timeout_channel;
     ConnectOperation* connecting = nullptr;
     ReadOperation* reading       = nullptr;
     WriteOperation* writing      = nullptr;

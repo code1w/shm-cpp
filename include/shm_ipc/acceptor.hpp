@@ -175,7 +175,7 @@ class Acceptor : public detail::NonCopyable
 
     IoContext& context_;
     UniqueFd socket_;
-    detail::Channel channel_;
+    detail::ReactorChannel channel_;
     detail::AcceptQueue accepts_;
     Endpoint local_{""};
     dev_t device_   = 0;

@@ -10,7 +10,7 @@
 #include "channel.hpp"
 
 namespace shm::detail {
-// Intrusive subscriptions: the I/O object owns the Channel, the reactor owns
+// Intrusive subscriptions: the I/O object owns the ReactorChannel, the reactor owns
 // only its identity. Dispatch snapshots identities rather than object addresses.
 class Reactor : public NonCopyable
 {
@@ -23,7 +23,7 @@ class Reactor : public NonCopyable
     }
 
     [[nodiscard]]
-    ErrorCode Attach(Channel& channel) noexcept
+    ErrorCode Attach(ReactorChannel& channel) noexcept
     {
         if (channel.id_ || channel.fd_ < 0 || !channel.ready_ || !next_id_)
             return ErrorCode::kInvalidArgument;
@@ -34,7 +34,7 @@ class Reactor : public NonCopyable
         return ErrorCode::kOk;
     }
 
-    void Detach(Channel& channel) noexcept
+    void Detach(ReactorChannel& channel) noexcept
     {
         for (auto** link = &head_; *link; link = &(*link)->next_)
         {
@@ -126,14 +126,14 @@ class Reactor : public NonCopyable
     }
 
  private:
-    Channel* Find(uint64_t id) noexcept
+    ReactorChannel* Find(uint64_t id) noexcept
     {
         for (auto* w = head_; w; w = w->next_)
             if (w->id_ == id)
                 return w;
         return nullptr;
     }
-    Channel* head_    = nullptr;
+    ReactorChannel* head_    = nullptr;
     uint64_t next_id_ = 1;
     std::size_t size_ = 0, capacity_ = 0, count_ = 0;
     pollfd* pollfds_      = nullptr;

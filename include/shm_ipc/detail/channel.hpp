@@ -15,19 +15,19 @@ enum class probe_status
     ready
 };
 
-/// @brief 一个 fd 的就绪分发，对标 muduo::net::Channel。
+/// @brief 一个 fd 的就绪分发，对标 muduo::net::Channel（内部类，与公共同步接口 shm::Channel 无关）。
 ///
 /// 不拥有 fd，只保存关注的事件集与就绪回调。回调是普通函数指针而非虚函数：
 /// 类型擦除只在 Bind / BindProbe 中各发生一次，调用点与直接成员调用一致，
 /// 数据面每轮 poll 的开销不变。next_/id_ 是 Reactor 维护的侵入式注册身份，
 /// 就绪分发按身份而不是对象地址，回调里注销或析构都不会分发到旧地址。
-class Channel : public NonCopyable
+class ReactorChannel : public NonCopyable
 {
  public:
-    Channel() noexcept = default;
+    ReactorChannel() noexcept = default;
 
     /// @brief 绑定就绪回调，Owner 与成员指针需显式指定。
-    /// @param owner 回调接收者，生命周期必须覆盖本 Channel。
+    /// @param owner 回调接收者，生命周期必须覆盖本 ReactorChannel。
     template <class Owner, void (Owner::*Ready)(short) noexcept>
     void Bind(Owner* owner) noexcept
     {
@@ -35,7 +35,7 @@ class Channel : public NonCopyable
         ready_  = [](void* p, short events) noexcept { (static_cast<Owner*>(p)->*Ready)(events); };
     }
     /// @brief 绑定 busy 轮询探针，接收者必须与 Bind 相同。
-    /// @param owner 回调接收者，生命周期必须覆盖本 Channel。
+    /// @param owner 回调接收者，生命周期必须覆盖本 ReactorChannel。
     template <class Owner, probe_status (Owner::*Probe)() noexcept>
     void BindProbe(Owner* owner) noexcept
     {
@@ -78,7 +78,7 @@ class Channel : public NonCopyable
 
  private:
     friend class Reactor;
-    Channel* next_                         = nullptr;
+    ReactorChannel* next_                         = nullptr;
     uint64_t id_                           = 0;
     int fd_                                = -1;
     short events_                          = 0;

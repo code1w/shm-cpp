@@ -133,7 +133,7 @@ class SteadyTimer : public detail::NonCopyable
     IoContext& context_;
     ClockType::time_point expiry_ = ClockType::now();
     UniqueFd fd_;
-    detail::Channel channel_;
+    detail::ReactorChannel channel_;
     detail::AsyncOperation* pending_ = nullptr;
     bool valid_expiry_               = true;
 };

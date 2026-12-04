@@ -283,11 +283,11 @@ class IoContext : public detail::NonCopyable
         local_tail_ = op;
     }
     [[nodiscard]]
-    ErrorCode Watch(detail::Channel& channel) noexcept
+    ErrorCode Watch(detail::ReactorChannel& channel) noexcept
     {
         return initialization_ == ErrorCode::kOk ? reactor_.Attach(channel) : initialization_;
     }
-    void Unwatch(detail::Channel& channel) noexcept
+    void Unwatch(detail::ReactorChannel& channel) noexcept
     {
         reactor_.Detach(channel);
     }
