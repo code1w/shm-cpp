@@ -3,7 +3,7 @@
 #include <chrono>
 #include "endpoint.hpp"
 #include "message_codec.hpp"
-#include "detail/connection_state.hpp"
+#include "detail/operations.hpp"
 
 namespace shm {
 class Acceptor;
@@ -80,25 +80,9 @@ class Connection
         const auto ec = ReadyForReceive();
         if (ec != ErrorCode::kOk)
             return ec;
-        struct Subscription : detail::StreamOperation
-        {
-            Stored handler;
-            Subscription(detail::ConnectionState& state, uint32_t limit, F&& f) noexcept
-                : detail::StreamOperation(state, limit), handler(std::forward<F>(f))
-            {
-                deliver = [](detail::StreamOperation* p, MessageView message) noexcept {
-                    return static_cast<Subscription*>(p)->handler(ErrorCode::kOk, message);
-                };
-                invoke = [](detail::AsyncOperation* p) noexcept {
-                    auto* op          = static_cast<Subscription*>(p);
-                    const auto result = op->handler(op->result, {});
-                    if (result != ErrorCode::kOk)
-                        op->state->Close(result);
-                };
-            }
-        };
-        auto* op =
-            context_->MakeOperation<Subscription>(*state_, options.max_messages_per_turn, std::forward<F>(handler));
+        using Stored = std::decay_t<F>;
+        auto* op = context_->MakeOperation<detail::StreamHandler<Stored>>(
+            *state_, options.max_messages_per_turn, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->CommitPrevious();
@@ -181,19 +165,7 @@ class Connection
         if (ec != ErrorCode::kOk)
             return ec;
         using Stored = std::decay_t<F>;
-        struct Operation : detail::ConnectOperation
-        {
-            Stored handler;
-            Operation(detail::ConnectionState& state, F&& f) noexcept
-                : detail::ConnectOperation(state), handler(std::forward<F>(f))
-            {
-                invoke = [](detail::AsyncOperation* p) noexcept {
-                    auto* op = static_cast<Operation*>(p);
-                    op->handler(op->result);
-                };
-            }
-        };
-        auto* op = context_->MakeOperation<Operation>(*state_, std::forward<F>(handler));
+        auto* op = context_->MakeOperation<detail::ConnectHandler<Stored>>(*state_, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->connecting = op;
@@ -229,20 +201,7 @@ class Connection
         if (ec != ErrorCode::kOk)
             return ec;
         using Stored = std::decay_t<F>;
-        struct Operation : detail::ReadOperation
-        {
-            Stored handler;
-            Operation(detail::ConnectionState& state, F&& f) noexcept
-                : detail::ReadOperation(state), handler(std::forward<F>(f))
-            {
-                invoke = [](detail::AsyncOperation* p) noexcept {
-                    auto* op = static_cast<Operation*>(p);
-                    op->state->ReleaseRead(op);
-                    op->handler(op->result, op->result == ErrorCode::kOk ? op->view : MessageView{});
-                };
-            }
-        };
-        auto* op = context_->MakeOperation<Operation>(*state_, std::forward<F>(handler));
+        auto* op = context_->MakeOperation<detail::ReadHandler<Stored>>(*state_, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->CommitPrevious();
@@ -460,42 +419,8 @@ class Connection
         if (length > DefaultRingChannel::kMaxWriteSize - sizeof(MsgHeader))
             return ErrorCode::kInvalidArgument;
         using Stored = std::decay_t<F>;
-        // Buffer descriptors are values; typed messages remain caller-owned.
-        using InputStorage = std::conditional_t<std::is_same_v<T, ConstBuffer>, ConstBuffer, const T*>;
-        struct Operation : detail::WriteOperation
-        {
-            Codec codec;
-            InputStorage input;
-            Stored handler;
-            Operation(detail::ConnectionState& s, std::size_t length, Codec c, const T& value, F&& f) noexcept
-                : detail::WriteOperation(s, length),
-                  codec(std::move(c)),
-                  input(Store(value)),
-                  handler(std::forward<F>(f))
-            {
-                encode = [](detail::WriteOperation* p, MutableBuffer out) noexcept {
-                    auto* op = static_cast<Operation*>(p);
-                    if constexpr (std::is_same_v<T, ConstBuffer>)
-                        return op->codec.Encode(op->input, out);
-                    else
-                        return op->codec.Encode(*op->input, out);
-                };
-                invoke = [](detail::AsyncOperation* p) noexcept {
-                    auto* op = static_cast<Operation*>(p);
-                    op->state->ReleaseWrite(op);
-                    op->handler(op->result, op->result == ErrorCode::kOk ? op->size : 0);
-                };
-            }
-            static InputStorage Store(const T& value) noexcept
-            {
-                if constexpr (std::is_same_v<T, ConstBuffer>)
-                    return value;
-                else
-                    return &value;
-            }
-        };
-        auto* op =
-            context_->MakeOperation<Operation>(*state_, length, std::move(codec), input, std::forward<F>(handler));
+        auto* op = context_->MakeOperation<detail::WriteHandler<T, Codec, Stored>>(
+            *state_, length, std::move(codec), input, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->writing = op;

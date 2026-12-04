@@ -69,18 +69,7 @@ class SteadyTimer
                 return ErrorCode::kInvalidArgument;
         if (context_.Status() != ErrorCode::kOk)
             return context_.Status();
-        struct Operation : detail::AsyncOperation
-        {
-            Stored handler;
-            explicit Operation(F&& f) noexcept : handler(std::forward<F>(f))
-            {
-                invoke = [](detail::AsyncOperation* p) noexcept {
-                    auto* op = static_cast<Operation*>(p);
-                    op->handler(op->result);
-                };
-            }
-        };
-        auto* op = context_.MakeOperation<Operation>(std::forward<F>(function));
+        auto* op = context_.MakeOperation<detail::WaitHandler<Stored>>(std::forward<F>(function));
         if (!op)
             return ErrorCode::kNoMemory;
         UniqueFd timer(::timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC));

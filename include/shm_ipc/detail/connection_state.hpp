@@ -9,12 +9,12 @@
 
 namespace shm::detail {
 struct ConnectionState;
+class AcceptQueue;
 struct ConnectOperation : AsyncOperation
 {
     ConnectionState* state;
-    ConnectOperation* accept_next                       = nullptr;
-    void* acceptor_owner                                = nullptr;
-    void (*detach_acceptor)(ConnectOperation*) noexcept = nullptr;
+    ConnectOperation* accept_next                = nullptr;  // AcceptQueue 的侵入式链
+    AcceptQueue* accept_queue                    = nullptr;  // 非空表示由 acceptor 发起
     std::chrono::milliseconds handshake_timeout{};  // acceptor side; the client passes its budget directly
     explicit ConnectOperation(ConnectionState& s) noexcept;
     ~ConnectOperation();
@@ -43,6 +43,43 @@ struct StreamOperation : AsyncOperation
     ErrorCode (*deliver)(StreamOperation*, MessageView) noexcept = nullptr;
     explicit StreamOperation(ConnectionState& s, uint32_t limit) noexcept;
     ~StreamOperation();
+};
+
+/// @brief Acceptor 的待完成 accept 队列。
+///
+/// 允许多个目标连接同时等待：每个操作各自握手，慢客户端不阻塞其他 accept。
+/// 操作完成时由 ConnectionState::FinishConnect 自行出队，因此 CloseAll 必须
+/// 先摘除节点再触发完成，避免在遍历中重入修改同一条链。
+class AcceptQueue
+{
+ public:
+    /// @brief 入队；操作此后由本队列持有，直到完成或被关闭。
+    void Push(ConnectOperation* op) noexcept
+    {
+        op->accept_next  = head_;
+        op->accept_queue = this;
+        head_            = op;
+    }
+    /// @brief 出队；对不在队列中的操作无效果。
+    void Remove(ConnectOperation* op) noexcept
+    {
+        for (auto** link = &head_; *link; link = &(*link)->accept_next)
+        {
+            if (*link != op)
+                continue;
+            *link = op->accept_next;
+            break;
+        }
+        op->accept_next  = nullptr;
+        op->accept_queue = nullptr;
+    }
+    /// @brief 队首尚未取得 socket 的操作；已取得 socket 的正在握手，不再参与 accept。
+    ConnectOperation* Waiting() const noexcept;
+    /// @brief 以指定错误完成全部等待中的 accept。
+    void CloseAll(ErrorCode ec) noexcept;
+
+ private:
+    ConnectOperation* head_ = nullptr;
 };
 
 // Completion handlers are queued, never invoked by the state machine.
@@ -503,8 +540,8 @@ struct ConnectionState
     void FinishConnect(ErrorCode ec) noexcept
     {
         auto* op = std::exchange(connecting, nullptr);
-        if (op->detach_acceptor)
-            op->detach_acceptor(op);
+        if (op->accept_queue)
+            op->accept_queue->Remove(op);
         context.Complete(op, ec);
     }
     void FinishRead(ErrorCode ec) noexcept
@@ -662,6 +699,26 @@ struct ConnectionState
                         length - copied);
     }
 };
+
+inline ConnectOperation* AcceptQueue::Waiting() const noexcept
+{
+    for (auto* op = head_; op; op = op->accept_next)
+        if (!op->state->socket)
+            return op;
+    return nullptr;
+}
+
+inline void AcceptQueue::CloseAll(ErrorCode ec) noexcept
+{
+    while (auto* op = head_)
+    {
+        // 先摘除再完成：Close 会经 FinishConnect 再次 Remove。
+        head_            = op->accept_next;
+        op->accept_next  = nullptr;
+        op->accept_queue = nullptr;
+        op->state->Close(ec);
+    }
+}
 
 inline ConnectOperation::ConnectOperation(ConnectionState& s) noexcept : state(&s)
 {

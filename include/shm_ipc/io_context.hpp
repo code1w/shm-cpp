@@ -27,6 +27,30 @@ struct AsyncOperation
     void (*destroy)(IoContext&, AsyncOperation*) noexcept = nullptr;
 };
 
+/// @brief 只带 ErrorCode 的完成回调；定时器等待等一次性通知使用。
+template <class Callback>
+struct WaitHandler : AsyncOperation
+{
+    Callback handler;
+    template <class F>
+    explicit WaitHandler(F&& callback) noexcept : handler(std::forward<F>(callback))
+    {
+        invoke = [](AsyncOperation* p) noexcept { static_cast<WaitHandler*>(p)->handler(p->result); };
+    }
+};
+
+/// @brief 跨线程或延迟投递的无参回调。
+template <class Callback>
+struct PostedHandler : AsyncOperation
+{
+    Callback function;
+    template <class F>
+    explicit PostedHandler(F&& callback) noexcept : function(std::forward<F>(callback))
+    {
+        invoke = [](AsyncOperation* p) noexcept { static_cast<PostedHandler*>(p)->function(); };
+    }
+};
+
 class SpinGuard
 {
  public:
@@ -203,21 +227,15 @@ class IoContext
                 return ErrorCode::kInvalidArgument;
         if (initialization_ != ErrorCode::kOk)
             return initialization_;
-        struct Operation : detail::AsyncOperation
-        {
-            Stored function;
-            explicit Operation(F&& f) noexcept : function(std::forward<F>(f))
-            {
-                invoke = [](detail::AsyncOperation* p) noexcept { static_cast<Operation*>(p)->function(); };
-            }
-        };
         // Cross-thread posts have separate storage; they never touch the
         // owner-thread operation pool or its completion queue.
-        auto* op = new (std::nothrow) Operation(std::forward<F>(function));
+        auto* op = new (std::nothrow) detail::PostedHandler<Stored>(std::forward<F>(function));
         if (!op)
             return ErrorCode::kNoMemory;
         op->external = true;
-        op->destroy  = [](IoContext&, detail::AsyncOperation* p) noexcept { delete static_cast<Operation*>(p); };
+        op->destroy  = [](IoContext&, detail::AsyncOperation* p) noexcept {
+            delete static_cast<detail::PostedHandler<Stored>*>(p);
+        };
         ErrorCode ec;
         {
             detail::SpinGuard lock(lock_);
