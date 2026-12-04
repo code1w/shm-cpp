@@ -1,0 +1,110 @@
+{
+ "date": "2026-12-03",
+ "message_bytes": 1024,
+ "shm_frame_bytes": 1028,
+ "server_cpu": 9,
+ "client_cpu": 13,
+ "socket_1024b": {
+  "avg_rtt_ns_median": 8787,
+  "rpc_s": 113804.48389666552,
+  "mbps_bidir": 222.26,
+  "runs": [
+   8787,
+   8815,
+   8754
+  ]
+ },
+ "shm_batch1": {
+  "rpc_s": 972386.622,
+  "p50_ns": 904,
+  "p99_ns": 1520,
+  "batch_mean": 1.0,
+  "mean_rtt_ns": 1028.3975297224936,
+  "rpc_min": 960453.469,
+  "rpc_max": 996629.18
+ },
+ "shm_batch64": {
+  "rpc_s": 3046634.948,
+  "p50_ns": 6976,
+  "p99_ns": 13184,
+  "batch_mean": 32.495629,
+  "mean_rtt_ns": 328.23098830940086,
+  "rpc_min": 3037689.717,
+  "rpc_max": 3102968.604
+ },
+ "speedup_rpc_s_batch1": 8.544361247514,
+ "rtt_reduction_batch1": 0.8829637498893259,
+ "speedup_rpc_s_batch64_vs_socket_serial": 26.770781288076,
+ "batch_le_64_1kib": [
+  {
+   "batch": 1,
+   "socket_rpc_s": 112905.04685559444,
+   "socket_rtt_ns": 8857,
+   "shm_rpc_s": 980945.881,
+   "shm_p50_ns": 888,
+   "shm_p99_ns": 1504,
+   "shm_turn_ns": 1019.4242306013618,
+   "speedup": 8.688237668017
+  },
+  {
+   "batch": 2,
+   "socket_rpc_s": 219370.40693210484,
+   "socket_rtt_ns": 9117,
+   "shm_rpc_s": 1339010.726,
+   "shm_p50_ns": 1104,
+   "shm_p99_ns": 1728,
+   "shm_turn_ns": 1493.6400143519088,
+   "speedup": 6.103880394471001
+  },
+  {
+   "batch": 4,
+   "socket_rpc_s": 406462.757849812,
+   "socket_rtt_ns": 9841,
+   "shm_rpc_s": 1988053.638,
+   "shm_p50_ns": 1248,
+   "shm_p99_ns": 1984,
+   "shm_turn_ns": 2012.018148576734,
+   "speedup": 4.891108962889501
+  },
+  {
+   "batch": 8,
+   "socket_rpc_s": 429507.14055621176,
+   "socket_rtt_ns": 18626,
+   "shm_rpc_s": 2518531.344,
+   "shm_p50_ns": 1760,
+   "shm_p99_ns": 2720,
+   "shm_turn_ns": 3176.454412234625,
+   "speedup": 5.863770601668
+  },
+  {
+   "batch": 16,
+   "socket_rpc_s": 810126.582278481,
+   "socket_rtt_ns": 19750,
+   "shm_rpc_s": 2720207.509,
+   "shm_p50_ns": 3008,
+   "shm_p99_ns": 4736,
+   "shm_turn_ns": 5881.904210271776,
+   "speedup": 3.357756143921875
+  },
+  {
+   "batch": 32,
+   "socket_rpc_s": 1468294.0258786823,
+   "socket_rtt_ns": 21794,
+   "shm_rpc_s": 3036347.289,
+   "shm_p50_ns": 5056,
+   "shm_p99_ns": 8448,
+   "shm_turn_ns": 10538.978896099523,
+   "speedup": 2.0679422755145622
+  },
+  {
+   "batch": 64,
+   "socket_rpc_s": 1916110.2960989191,
+   "socket_rtt_ns": 33401,
+   "shm_rpc_s": 3231242.146,
+   "shm_p50_ns": 9472,
+   "shm_p99_ns": 15744,
+   "shm_turn_ns": 19806.62454506125,
+   "speedup": 1.6863549831022815
+  }
+ ]
+}

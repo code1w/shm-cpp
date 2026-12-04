@@ -9,7 +9,7 @@ namespace shm::detail {
 // With a deadline, kWouldBlock turns into a poll wait, so the synchronous
 // RingChannel handshake and the incremental Asio handshake share one wire
 // protocol and one parser.
-class fd_exchange
+class FdExchange
 {
  public:
     void Reset() noexcept

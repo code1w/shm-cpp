@@ -159,8 +159,7 @@ int Send(RingChannel<Cap>& ch, const void* payload, uint32_t payload_len, uint32
         return -1;
     }
     const MsgHeader header{payload_len, seq};
-    if (batch.TryWrite(&header, kMsgHeaderSize) != 0 ||
-        (payload_len > 0 && batch.TryWrite(payload, payload_len) != 0))
+    if (batch.TryWrite(&header, kMsgHeaderSize) != 0 || (payload_len > 0 && batch.TryWrite(payload, payload_len) != 0))
     {
         batch.Cancel();
         return -1;

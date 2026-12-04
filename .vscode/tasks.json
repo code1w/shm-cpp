@@ -1,0 +1,63 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "configure-debug",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "-S", "${workspaceFolder}",
+                "-B", "${workspaceFolder}/build-debug",
+                "-DCMAKE_BUILD_TYPE=Debug",
+                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                "-Wno-dev"
+            ],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": [],
+            "detail": "在 build-debug/ 生成 Debug 工程（-g，assert 生效），不影响 build/ 里的 Release 基准二进制"
+        },
+        {
+            "label": "build-debug",
+            "type": "shell",
+            "command": "cmake",
+            "args": ["--build", "${workspaceFolder}/build-debug", "--target", "bench_async_server", "bench_async_echo", "-j"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "dependsOn": ["configure-debug"],
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": "$gcc",
+            "detail": "构建 Debug 版 echo 服务端与客户端"
+        },
+        {
+            // 调试会话被强制停止后，服务端来不及 unlink 自己的 socket 文件，下次 bind() 会 EADDRINUSE。
+            // 库的 CleanupPath 只认本对象创建的路径，不会动别的进程留下的文件，所以在这里补一步：
+            // 有服务端进程仍在该路径上监听时什么都不做；否则删除无主的残留文件。
+            "label": "clean-stale-echo-socket",
+            "type": "shell",
+            "command": "bash",
+            "args": [
+                "-c",
+                "if pgrep -f 'bench_async_serve[r] /tmp/shm-echo-debug.socket' >/dev/null; then exit 0; fi; [ -S /tmp/shm-echo-debug.socket ] && rm /tmp/shm-echo-debug.socket; exit 0"
+            ],
+            "problemMatcher": [],
+            "detail": "删除上次调试残留的 socket（有服务端在跑则保留）"
+        },
+        {
+            "label": "prepare-echo-server",
+            "dependsOn": ["build-debug", "clean-stale-echo-socket"],
+            "problemMatcher": [],
+            "detail": "服务端启动前：构建 + 清理残留 socket"
+        },
+        {
+            // 先做同样的保护性清理，再等待监听 socket 出现，避免把残留文件误当成"服务端已就绪"
+            "label": "wait-echo-socket",
+            "type": "shell",
+            "command": "bash",
+            "args": [
+                "-c",
+                "if ! pgrep -f 'bench_async_serve[r] /tmp/shm-echo-debug.socket' >/dev/null; then [ -S /tmp/shm-echo-debug.socket ] && rm /tmp/shm-echo-debug.socket; fi; for i in $(seq 1 100); do [ -S /tmp/shm-echo-debug.socket ] && exit 0; sleep 0.1; done; echo 'echo server socket not found' >&2; exit 1"
+            ],
+            "problemMatcher": [],
+            "detail": "等待服务端创建监听 socket（配合 compound 同时启动两端）"
+        }
+    ]
+}

@@ -6,16 +6,22 @@
 #include "io_context.hpp"
 
 namespace shm {
-class steady_timer
+class SteadyTimer
 {
  public:
-    using clock_type = std::chrono::steady_clock;
-    explicit steady_timer(io_context& context) noexcept : context_(context) {}
-    steady_timer(const steady_timer&)            = delete;
-    steady_timer& operator=(const steady_timer&) = delete;
-    ~steady_timer() { Cancel(); }
+    using ClockType = std::chrono::steady_clock;
+    explicit SteadyTimer(IoContext& context) noexcept : context_(context) {}
+    SteadyTimer(const SteadyTimer&)            = delete;
+    SteadyTimer& operator=(const SteadyTimer&) = delete;
+    ~SteadyTimer()
+    {
+        Cancel();
+    }
 
-    executor GetExecutor() noexcept { return context_.GetExecutor(); }
+    Executor GetExecutor() noexcept
+    {
+        return context_.GetExecutor();
+    }
     std::size_t Cancel() noexcept
     {
         if (!pending_)
@@ -23,7 +29,7 @@ class steady_timer
         Finish(ErrorCode::kCancelled);
         return 1;
     }
-    void ExpiresAt(clock_type::time_point expiry) noexcept
+    void ExpiresAt(ClockType::time_point expiry) noexcept
     {
         Cancel();
         expiry_       = expiry;
@@ -32,9 +38,8 @@ class steady_timer
     template <class Rep, class Period>
     void ExpiresAfter(std::chrono::duration<Rep, Period> delay) noexcept
     {
-        // Saturate instead of overflowing when an application supplies a large duration.
-        const auto now       = clock_type::now();
-        const auto remaining = clock_type::time_point::max() - now;
+        const auto now       = ClockType::now();
+        const auto remaining = ClockType::time_point::max() - now;
         const auto seconds   = std::chrono::duration<long double>(delay).count();
         if (seconds != seconds)
         {
@@ -45,44 +50,44 @@ class steady_timer
         if (seconds <= 0)
             ExpiresAt(now);
         else if (seconds >= std::chrono::duration<long double>(remaining).count())
-            ExpiresAt(clock_type::time_point::max());
+            ExpiresAt(ClockType::time_point::max());
         else
-            ExpiresAt(now + std::chrono::duration_cast<clock_type::duration>(delay));
+            ExpiresAt(now + std::chrono::duration_cast<ClockType::duration>(delay));
     }
 
     template <class F>
     [[nodiscard]]
     ErrorCode AsyncWait(F&& function) noexcept
     {
-        using stored = std::decay_t<F>;
-        static_assert(std::is_nothrow_invocable_r_v<void, stored&, ErrorCode>, "wait handler must be noexcept");
-        static_assert(std::is_nothrow_constructible_v<stored, F&&>, "handler storage must be noexcept");
+        using Stored = std::decay_t<F>;
+        static_assert(std::is_nothrow_invocable_r_v<void, Stored&, ErrorCode>, "wait handler must be noexcept");
+        static_assert(std::is_nothrow_constructible_v<Stored, F&&>, "handler storage must be noexcept");
         if (pending_ || !valid_expiry_)
             return ErrorCode::kInvalidArgument;
-        if constexpr (std::is_pointer_v<stored>)
+        if constexpr (std::is_pointer_v<Stored>)
             if (!function)
                 return ErrorCode::kInvalidArgument;
         if (context_.Status() != ErrorCode::kOk)
             return context_.Status();
-        struct operation : detail::async_operation
+        struct Operation : detail::AsyncOperation
         {
-            stored handler;
-            explicit operation(F&& f) noexcept : handler(std::forward<F>(f))
+            Stored handler;
+            explicit Operation(F&& f) noexcept : handler(std::forward<F>(f))
             {
-                invoke = [](detail::async_operation* p) noexcept {
-                    auto* op = static_cast<operation*>(p);
+                invoke = [](detail::AsyncOperation* p) noexcept {
+                    auto* op = static_cast<Operation*>(p);
                     op->handler(op->result);
                 };
             }
         };
-        auto* op = context_.MakeOperation<operation>(std::forward<F>(function));
+        auto* op = context_.MakeOperation<Operation>(std::forward<F>(function));
         if (!op)
             return ErrorCode::kNoMemory;
         UniqueFd timer(::timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC));
         auto ec = timer ? ErrorCode::kOk : ErrnoToErrorCode(errno);
         if (ec == ErrorCode::kOk)
         {
-            const auto now = clock_type::now();
+            const auto now = ClockType::now();
             const auto ns =
                 expiry_ > now ? std::chrono::duration_cast<std::chrono::nanoseconds>(expiry_ - now).count() : 1;
             itimerspec specification{};
@@ -96,7 +101,7 @@ class steady_timer
             watch_.fd     = timer.Get();
             watch_.events = POLLIN;
             watch_.object = this;
-            watch_.ready  = [](void* p, short events) noexcept { static_cast<steady_timer*>(p)->OnReady(events); };
+            watch_.ready  = [](void* p, short events) noexcept { static_cast<SteadyTimer*>(p)->OnReady(events); };
             ec            = context_.Watch(watch_);
         }
         if (ec != ErrorCode::kOk)
@@ -138,12 +143,12 @@ class steady_timer
         fd_.Reset();
         context_.Complete(op, ec);
     }
-    io_context& context_;
-    clock_type::time_point expiry_ = clock_type::now();
+    IoContext& context_;
+    ClockType::time_point expiry_ = ClockType::now();
     UniqueFd fd_;
-    detail::reactor_watch watch_;
-    detail::async_operation* pending_ = nullptr;
-    bool valid_expiry_                = true;
+    detail::ReactorWatch watch_;
+    detail::AsyncOperation* pending_ = nullptr;
+    bool valid_expiry_               = true;
 };
 }  // namespace shm
 #endif

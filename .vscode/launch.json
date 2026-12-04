@@ -1,0 +1,61 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            // 调试 echo 服务端：PATH BUSY，BUSY=0 为 eventfd 唤醒模式，空闲时阻塞在 poll，不会在思考时烧满一个核
+            "name": "Echo Server (Debug)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build-debug/bench_async_server",
+            "args": ["/tmp/shm-echo-debug.socket", "0"],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "/usr/local/bin/gdb",
+            "setupCommands": [{ "text": "-enable-pretty-printing", "ignoreFailures": true }],
+            "preLaunchTask": "prepare-echo-server"
+        },
+        {
+            // 同上，但 BUSY=1：默认轮询模式，用来调试 IoContext::Run / DrainStream 的轮询路径
+            "name": "Echo Server (Debug, busy polling)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build-debug/bench_async_server",
+            "args": ["/tmp/shm-echo-debug.socket", "1"],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "/usr/local/bin/gdb",
+            "setupCommands": [{ "text": "-enable-pretty-printing", "ignoreFailures": true }],
+            "preLaunchTask": "prepare-echo-server"
+        },
+        {
+            // 调试 echo 客户端：PATH BUSY BATCH_MAX SECONDS SEED；SECONDS=600 让看门狗(615s)不会在断点停留时把客户端掐掉
+            "name": "Echo Client (Debug)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build-debug/bench_async_echo",
+            "args": ["/tmp/shm-echo-debug.socket", "0", "1", "600", "1"],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "/usr/local/bin/gdb",
+            "setupCommands": [{ "text": "-enable-pretty-printing", "ignoreFailures": true }],
+            "preLaunchTask": "wait-echo-socket"
+        }
+    ],
+    "compounds": [
+        {
+            // 先启动服务端，客户端的 preLaunchTask 会等到监听 socket 出现再启动
+            "name": "Echo Server + Client (Debug)",
+            "configurations": ["Echo Server (Debug)", "Echo Client (Debug)"],
+            "stopAll": true
+        }
+    ]
+}

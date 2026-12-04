@@ -41,7 +41,7 @@ extern "C" void* __wrap__ZnamRKSt9nothrow_t(std::size_t size, const std::nothrow
 
 static void deferred_stop_restart()
 {
-    shm::io_context context;
+    shm::IoContext context;
     int completed = 0;
     CHECK(context.Post([&]() noexcept {
         CHECK(context.Run() == E::kInvalidArgument);
@@ -62,10 +62,10 @@ static void deferred_stop_restart()
 
 static void timers()
 {
-    shm::io_context context;
+    shm::IoContext context;
     int cancelled = 0, success = 0;
     {
-        shm::steady_timer timer(context);
+        shm::SteadyTimer timer(context);
         timer.ExpiresAfter(std::chrono::seconds(10));
         CHECK(timer.AsyncWait([&](E ec) noexcept {
             CHECK(ec == E::kCancelled);
@@ -94,7 +94,7 @@ static void timers()
 
 struct repost
 {
-    shm::io_context* context;
+    shm::IoContext* context;
     int* count;
     bool* timer_fired;
     void operator()() noexcept
@@ -107,9 +107,9 @@ struct repost
 };
 static void fairness(bool busy)
 {
-    shm::io_context context;
+    shm::IoContext context;
     CHECK(context.SetBusyPolling(busy) == E::kOk);
-    shm::steady_timer timer(context);
+    shm::SteadyTimer timer(context);
     bool fired    = false;
     int callbacks = 0;
     timer.ExpiresAfter(std::chrono::nanoseconds(1));
@@ -123,11 +123,11 @@ static void fairness(bool busy)
 
 static void timer_extremes()
 {
-    shm::io_context context;
-    shm::steady_timer timer(context);
+    shm::IoContext context;
+    shm::SteadyTimer timer(context);
     timer.ExpiresAfter(std::chrono::duration<double>(std::numeric_limits<double>::quiet_NaN()));
     CHECK(timer.AsyncWait([](E) noexcept {}) == E::kInvalidArgument);
-    timer.ExpiresAt(shm::steady_timer::clock_type::time_point::min());
+    timer.ExpiresAt(shm::SteadyTimer::ClockType::time_point::min());
     bool fired = false;
     CHECK(timer.AsyncWait([&](E ec) noexcept {
         CHECK(ec == E::kOk);
@@ -138,7 +138,7 @@ static void timer_extremes()
 
 static void memory_failure()
 {
-    shm::io_context context;
+    shm::IoContext context;
     int completed = 0;
     fail_after    = 0;
     CHECK(context.Post([&]() noexcept { ++completed; }) == E::kNoMemory);
@@ -155,8 +155,8 @@ static void memory_failure()
     CHECK(context.Post(large) == E::kOk);
     CHECK(context.Run() == E::kOk && completed == 2);
 
-    shm::io_context next;
-    shm::steady_timer timer(next);
+    shm::IoContext next;
+    shm::SteadyTimer timer(next);
     timer.ExpiresAfter(std::chrono::milliseconds(1));
     CHECK(timer.AsyncWait([&](E ec) noexcept {
         CHECK(ec == E::kOk);
@@ -172,8 +172,8 @@ static void memory_failure()
 
 struct producer
 {
-    shm::io_context* context;
-    shm::executor_work_guard* work;
+    shm::IoContext* context;
+    shm::ExecutorWorkGuard* work;
     int* completed;
 };
 static void* produce(void* argument)
@@ -186,7 +186,7 @@ static void* produce(void* argument)
 }
 static void cross_thread()
 {
-    shm::io_context context;
+    shm::IoContext context;
     auto work     = shm::MakeWorkGuard(context.GetExecutor());
     int completed = 0;
     producer p{&context, &work, &completed};

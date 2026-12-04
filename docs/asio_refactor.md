@@ -1,24 +1,24 @@
 # 异步控制面与批量数据面
 
-仓库只保留一套上层公共接口：`shm::io_context`、`executor`、`executor_work_guard`、`steady_timer`、`endpoint`、`acceptor` 和 `connection`，连接、接受、定时器使用异步完成语义；数据面使用持续消息订阅和批量收割。公共入口为 `<shm_ipc/async.hpp>`；保持 C++17、Linux、header-only，不依赖 Boost，也不要求协程。
+仓库只保留一套上层公共接口：`shm::IoContext`、`Executor`、`ExecutorWorkGuard`、`SteadyTimer`、`Endpoint`、`Acceptor` 和 `Connection`，连接、接受、定时器使用异步完成语义；数据面使用持续消息订阅和批量收割。公共入口为 `<shm_ipc/async.hpp>`；保持 C++17、Linux、header-only，不依赖 Boost，也不要求协程。
 
 ## 分层与职责
 
 ```mermaid
 flowchart TB
-    Application[业务 session / POD / Protobuf] --> Connection[connection：异步连接与消息收发]
-    Acceptor[acceptor：监听及并行接受] --> Connection
-    Timer[steady_timer：截止时间与取消] --> Context[io_context：完成队列与 executor]
+    Application[业务 session / POD / Protobuf] --> Connection[Connection：异步连接与消息收发]
+    Acceptor[Acceptor：监听及并行接受] --> Connection
+    Timer[SteadyTimer：截止时间与取消] --> Context[IoContext：完成队列与 Executor]
     Connection --> Context
-    Context --> Reactor[detail/reactor：就绪监听与稳定注册身份]
-    Connection --> State[detail/connection_state：握手、背压、生命周期]
-    State --> Exchange[detail/fd_exchange：非阻塞 SCM_RIGHTS]
+    Context --> Reactor[detail/Reactor：就绪监听与稳定注册身份]
+    Connection --> State[detail/ConnectionState：握手、背压、生命周期]
+    State --> Exchange[detail/FdExchange：非阻塞 SCM_RIGHTS]
     State --> Channel[现有 RingChannel / RingBuf]
 ```
 
 控制面使用一次操作的完成结果；数据面通过 `StartReceive` 一次注册持续回调，在收割循环内连续处理消息，不为每条消息创建完成操作。codec 是值策略，传输不再依赖 `std::any`、TCP 接口、业务心跳或上下文。
 
-`reactor` 只负责就绪分发，按注册身份快照查找对象；回调删除监听、销毁对象或复用 fd，不会分发到旧对象地址。`io_context` 独立管理完成队列和操作存储。单线程 I/O 的完成队列与操作池无需锁；跨线程 `Post()` 使用独立队列和非阻塞 eventfd 唤醒。
+`Reactor` 只负责就绪分发，按注册身份快照查找对象；回调删除监听、销毁对象或复用 fd，不会分发到旧对象地址。`IoContext` 独立管理完成队列和操作存储。单线程 I/O 的完成队列与操作池无需锁；跨线程 `Post()` 使用独立队列和非阻塞 eventfd 唤醒。
 
 ## 可运行示例
 
@@ -35,35 +35,35 @@ cmake --build build-async --target async_echo_server async_echo_client
 ## 执行与完成契约
 
 - 同一 context 同时只能有一个线程调用 `Run()`。发起连接、收发、定时器操作，以及取消、关闭，均在所属执行线程调用。`Post()`、`Stop()` 和 work guard 的 `Reset()` 可以跨线程调用。
-- context 必须比 I/O 对象、executor、work guard 和并发调用存活更久。连接可移动，操作持有其内部状态的引用；acceptor 和 timer 固定在所属 context 中，不可复制或移动。
+- context 必须比 I/O 对象、Executor、work guard 和并发调用存活更久。连接可移动，操作持有其内部状态的引用；Acceptor 和 timer 固定在所属 context 中，不可复制或移动。
 - 发起函数返回非 `kOk` 时，操作未被接受，不产生完成回调。参数、内存或初始化错误在此检查。
-- 控制面异步操作返回 `kOk` 后，有且仅有一次完成。消息订阅则有零次或多次正常消息回调，以及一次结束通知。`StartReceive` 和 `ResumeReceive` 不内联交付消息；正常消息由 reactor/probe 的收割循环直接调用回调。
+- 控制面异步操作返回 `kOk` 后，有且仅有一次完成。消息订阅则有零次或多次正常消息回调，以及一次结束通知。`StartReceive` 和 `ResumeReceive` 不内联交付消息；正常消息由 Reactor/probe 的收割循环直接调用回调。
 - `Cancel()` 将尚未完成的操作以 `kCancelled` 排队完成。已经完成并排队的结果保持不变；取消与成功不能重复完成同一操作。
 - `Close()` 取消未结束的操作，释放监听和 socket。已排队接收的视图由操作引用保持到完成回调返回，避免关闭或移动连接造成悬垂指针。
 - handler 必须可不抛异常地构造、移动、销毁及调用；编译期检查。标准大小的 I/O 操作复用固定大小的存储块，大操作和跨线程 post 使用 `new (std::nothrow)`。失败返回 `kNoMemory`，不通过捕获异常转换。
-- 控制完成队列每轮最多分发256个操作。数据面默认每轮最多处理256条消息，每个连续视图批量 `CommitRead` 一次；预算用尽后立即给控制 fd 和定时器处理机会，不经过逐消息完成队列。`receive_options.max_messages_per_turn=0` 可选择无消息数预算的受控收割。
+- 控制完成队列每轮最多分发256个操作。数据面默认每轮最多处理256条消息，每个连续视图批量 `CommitRead` 一次；预算用尽后立即给控制 fd 和定时器处理机会，不经过逐消息完成队列。`ReceiveOptions.max_messages_per_turn=0` 可选择无消息数预算的受控收割。
 
 `Run()` 在没有未完成操作和 work guard 时返回并进入 stopped 状态。再次运行前调用并检查 `Restart()`；`Stop()` 请求退出，不等同于取消。work guard 保持运行线程等待未来的投递：
 
 ```cpp
-shm::io_context context;
+shm::IoContext context;
 auto guard = shm::MakeWorkGuard(context.GetExecutor());
 // 其他线程可 post；最后一个投递完成后 reset guard，并检查返回值。
 ```
 
 ## 连接与定时器
 
-- `acceptor::Open(endpoint)` 创建监听入口；已有路径不被替换。关闭时核对路径 inode，避免删除被其他对象替换的路径。
-- `AsyncAccept(connection&, handler)` 允许多个目标连接同时等待。每个已接受连接有独立的非阻塞握手和总期限；慢客户端不阻塞其他接受操作或定时器。
-- `connection::AsyncConnect(endpoint, handler)` 不等待 poll 或 fd 交换完成。连接就绪后继续交换四个256字节的 tagged SCM_RIGHTS 记录，保留短读短写进度；默认握手期限5秒，可通过 `connection_options` 设置。
-- `steady_timer::ExpiresAfter` / `ExpiresAt` 取消旧等待并设置单调时钟截止时间；`AsyncWait(handler)` 发起一次等待。业务回调只收到 `ErrorCode`，不接触 timerfd。一个 timer 同时支持一个未完成等待。
+- `Acceptor::Open(Endpoint)` 创建监听入口；已有路径不被替换。关闭时核对路径 inode，避免删除被其他对象替换的路径。
+- `AsyncAccept(Connection&, handler)` 允许多个目标连接同时等待。每个已接受连接有独立的非阻塞握手和总期限；慢客户端不阻塞其他接受操作或定时器。
+- `Connection::AsyncConnect(Endpoint, handler)` 不等待 poll 或 fd 交换完成。连接就绪后继续交换四个256字节的 tagged SCM_RIGHTS 记录，保留短读短写进度；默认握手期限5秒，可通过 `ConnectionOptions` 设置。
+- `SteadyTimer::ExpiresAfter` / `ExpiresAt` 取消旧等待并设置单调时钟截止时间；`AsyncWait(handler)` 发起一次等待。业务回调只收到 `ErrorCode`，不接触 timerfd。一个 timer 同时支持一个未完成等待。
 - busy/eventfd 由 `context.SetBusyPolling()` 配置，须在启动操作前调用；busy 模式仍处理控制 fd 和 deadline。
 
 ## 批量数据面
 
 ```cpp
 const auto ec = peer.StartReceive(
-    [&](shm::ErrorCode result, shm::message_view message) noexcept -> shm::ErrorCode {
+    [&](shm::ErrorCode result, shm::MessageView message) noexcept -> shm::ErrorCode {
         if (result != shm::ErrorCode::kOk) {
             // 处理唯一一次结束通知；已处理的错误返回 kOk。
             return shm::ErrorCode::kOk;
@@ -79,7 +79,7 @@ if (ec != shm::ErrorCode::kOk) {
 
 | 接口 | 回调或返回值 | 语义 |
 |---|---|---|
-| `StartReceive(handler, options)` | `ErrorCode handler(ErrorCode, message_view)` | 一次注册，持续收割；视图只在当前回调期间有效 |
+| `StartReceive(handler, options)` | `ErrorCode handler(ErrorCode, MessageView)` | 一次注册，持续收割；视图只在当前回调期间有效 |
 | `StartReceive(value, handler, options)` | `ErrorCode handler(ErrorCode, const T&)` | POD对象跨消息复用，回调内查看当前消息 |
 | `StartReceive(codec, value, handler, options)` | 同上 | decoder作为值策略，只在正常消息上执行 |
 | `PauseReceive()` | `ErrorCode` | 暂停后续交付；当前回调返回kOk时当前帧仍被消费 |
@@ -95,14 +95,14 @@ IO 线程可以把收割的 PB 对象指针直接交给 `TrySendMessages`，无�
 
 ```cpp
 template <class Proto>
-shm::ErrorCode flush_pending(shm::connection& peer, const Proto* const* messages,
+shm::ErrorCode flush_pending(shm::Connection& peer, const Proto* const* messages,
                              std::size_t count, std::size_t& next) noexcept
 {
     if (next > count || (!messages && count))
         return shm::ErrorCode::kInvalidArgument;
     std::size_t committed = 0;
     const auto ec = peer.TrySendMessages(
-        shm::protobuf_message_codec<Proto>{}, messages ? messages + next : messages,
+        shm::ProtobufMessageCodec<Proto>{}, messages ? messages + next : messages,
         count - next, committed);
     next += committed; // 即使 ec 非 kOk，已提交前缀也不能重发。
     return ec;
@@ -124,7 +124,7 @@ handler正常返回 `kOk` 表示消费当前消息。返回 `kWouldBlock` 表示
 
 `AsyncSend`、`AsyncReceive` 和 `AsyncReceiveMessage` 保留为单次操作的兼容接口，但数据热路径和默认示例不再使用逐消息完成。它们原有的源/目标缓冲区保持到完成回调、一个未完成发送及一个未完成接收的约定保持不变。持久回调里的借用视图不能在返回后继续用于异步发送，应使用 `TrySend` 或自己的拥有型缓冲区。
 
-POD 使用 `pod_message_codec<T>`，类型通过既有 `SHM_IPC_REGISTER_POD` 注册。`protobuf_message_codec<T>` 使用 `ByteSizeLong` 和 `SerializeToArray` 直接序列化到 ring 中的预留空间；Protobuf 解析由应用处理借用视图并检查返回值。第三方消息内部的分配策略不由传输层接管，也不能通过异常捕获伪装成可恢复的分配。
+POD 使用 `PodMessageCodec<T>`，类型通过既有 `SHM_IPC_REGISTER_POD` 注册。`ProtobufMessageCodec<T>` 使用 `ByteSizeLong` 和 `SerializeToArray` 直接序列化到 ring 中的预留空间；Protobuf 解析由应用处理借用视图并检查返回值。第三方消息内部的分配策略不由传输层接管，也不能通过异常捕获伪装成可恢复的分配。
 
 codec 只负责编解码，不能重入连接管理、收发或替换正在使用的配置。
 

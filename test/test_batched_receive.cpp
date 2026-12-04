@@ -46,16 +46,16 @@ extern "C" void* __wrap_mmap(void* address, std::size_t n, int prot, int flags, 
 struct fixture
 {
     char path[96];
-    shm::io_context context;
-    shm::acceptor listener{context};
-    shm::connection sender{context}, receiver{context};
+    shm::IoContext context;
+    shm::Acceptor listener{context};
+    shm::Connection sender{context}, receiver{context};
     explicit fixture(bool busy = false)
     {
         std::snprintf(path, sizeof(path), "/tmp/shm-batch-test-%d", getpid());
         CHECK(context.SetBusyPolling(busy) == E::kOk);
-        CHECK(listener.Open(shm::endpoint(path)) == E::kOk);
+        CHECK(listener.Open(shm::Endpoint(path)) == E::kOk);
         CHECK(listener.AsyncAccept(receiver, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-        CHECK(sender.AsyncConnect(shm::endpoint(path), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+        CHECK(sender.AsyncConnect(shm::Endpoint(path), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
         CHECK(context.Run() == E::kOk && context.Restart() == E::kOk);
     }
     ~fixture() { CHECK(listener.Close() == E::kOk); }
@@ -76,7 +76,7 @@ static void batch_commit(bool busy)
     fixture f(busy);
     int delivered = 0, terminal = 0;
     constexpr uint64_t frame_size = sizeof(packet) + sizeof(uint32_t) + sizeof(shm::MsgHeader);
-    CHECK(f.receiver.StartReceive([&](E ec, shm::message_view view) noexcept -> E {
+    CHECK(f.receiver.StartReceive([&](E ec, shm::MessageView view) noexcept -> E {
         if (ec != E::kOk)
         {
             CHECK(ec == E::kCancelled);
@@ -92,8 +92,8 @@ static void batch_commit(bool busy)
             f.receiver.StopReceive();
         return E::kOk;
     }) == E::kOk);
-    CHECK(f.receiver.StartReceive([](E, shm::message_view) noexcept -> E { return E::kOk; }) == E::kInvalidArgument);
-    CHECK(f.receiver.AsyncReceiveMessage([](E, shm::message_view) noexcept {}) == E::kInvalidArgument);
+    CHECK(f.receiver.StartReceive([](E, shm::MessageView) noexcept -> E { return E::kOk; }) == E::kInvalidArgument);
+    CHECK(f.receiver.AsyncReceiveMessage([](E, shm::MessageView) noexcept {}) == E::kInvalidArgument);
     f.send(64);
     CHECK(delivered == 0);
     fail_after              = 0;
@@ -107,7 +107,7 @@ static void pause_resume(bool would_block)
 {
     fixture f;
     int delivered = 0, attempts = 0, terminal = 0;
-    CHECK(f.receiver.StartReceive([&](E ec, shm::message_view message) noexcept -> E {
+    CHECK(f.receiver.StartReceive([&](E ec, shm::MessageView message) noexcept -> E {
         if (ec != E::kOk)
         {
             CHECK(ec == E::kCancelled);
@@ -144,9 +144,9 @@ static void pause_resume(bool would_block)
 static void close_inside_callback()
 {
     fixture f;
-    std::optional<shm::connection> receiver(std::move(f.receiver));
+    std::optional<shm::Connection> receiver(std::move(f.receiver));
     int messages = 0, terminal = 0;
-    CHECK(receiver->StartReceive([&](E ec, shm::message_view message) noexcept -> E {
+    CHECK(receiver->StartReceive([&](E ec, shm::MessageView message) noexcept -> E {
         if (ec != E::kOk)
         {
             CHECK(ec == E::kCancelled);
@@ -157,7 +157,7 @@ static void close_inside_callback()
         receiver->Close();
         receiver.reset();
         packet output{};
-        CHECK(shm::pod_message_codec<packet>{}.Decode(message.bytes, output) == E::kOk && output.sequence == 0);
+        CHECK(shm::PodMessageCodec<packet>{}.Decode(message.bytes, output) == E::kOk && output.sequence == 0);
         return E::kOk;
     }) == E::kOk);
     f.send(10);
@@ -170,7 +170,7 @@ static void fairness(bool busy)
     int messages = 0, terminal = 0;
     bool timer_fired = false;
     CHECK(f.receiver.StartReceive(
-              [&](E ec, shm::message_view) noexcept -> E {
+              [&](E ec, shm::MessageView) noexcept -> E {
                   if (ec != E::kOk)
                   {
                       CHECK(ec == E::kCancelled);
@@ -183,7 +183,7 @@ static void fairness(bool busy)
               },
               {2}) == E::kOk);
     f.send(65);
-    shm::steady_timer timer(f.context);
+    shm::SteadyTimer timer(f.context);
     timer.ExpiresAfter(std::chrono::nanoseconds(1));
     CHECK(timer.AsyncWait([&](E ec) noexcept {
         CHECK(ec == E::kOk && messages < 65);
@@ -196,7 +196,7 @@ static void errors_and_recovery()
 {
     fixture f;
     int callbacks = 0;
-    auto large    = [storage = std::array<char, 1024>{}, &callbacks](E, shm::message_view) noexcept -> E {
+    auto large    = [storage = std::array<char, 1024>{}, &callbacks](E, shm::MessageView) noexcept -> E {
         CHECK(storage[0] == 0);
         ++callbacks;
         return E::kOk;
@@ -234,7 +234,7 @@ struct echo_transfer
     }
     void run()
     {
-        CHECK(f.receiver.StartReceive([this](E ec, shm::message_view message) noexcept -> E {
+        CHECK(f.receiver.StartReceive([this](E ec, shm::MessageView message) noexcept -> E {
             if (ec != E::kOk)
             {
                 CHECK(ec == E::kCancelled);

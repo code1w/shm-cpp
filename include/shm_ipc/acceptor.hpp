@@ -3,22 +3,28 @@
 #include "connection.hpp"
 
 namespace shm {
-class acceptor
+class Acceptor
 {
  public:
-    explicit acceptor(io_context& context) noexcept : context_(context) {}
-    acceptor(const acceptor&)            = delete;
-    acceptor& operator=(const acceptor&) = delete;
-    ~acceptor()
+    explicit Acceptor(IoContext& context) noexcept : context_(context) {}
+    Acceptor(const Acceptor&)            = delete;
+    Acceptor& operator=(const Acceptor&) = delete;
+    ~Acceptor()
     {
         const auto ec = Close();
         (void)ec;
     }
-    bool IsOpen() const noexcept { return bool(socket_); }
-    executor GetExecutor() noexcept { return context_.GetExecutor(); }
+    bool IsOpen() const noexcept
+    {
+        return bool(socket_);
+    }
+    Executor GetExecutor() noexcept
+    {
+        return context_.GetExecutor();
+    }
 
     [[nodiscard]]
-    ErrorCode Open(const endpoint& local, int backlog = 16) noexcept
+    ErrorCode Open(const Endpoint& local, int backlog = 16) noexcept
     {
         if (!local.Valid() || backlog <= 0 || IsOpen())
             return ErrorCode::kInvalidArgument;
@@ -53,7 +59,7 @@ class acceptor
         watch_.fd     = fd.Get();
         watch_.events = 0;
         watch_.object = this;
-        watch_.ready  = [](void* p, short) noexcept { static_cast<acceptor*>(p)->OnReady(); };
+        watch_.ready  = [](void* p, short) noexcept { static_cast<Acceptor*>(p)->OnReady(); };
         ec            = context_.Watch(watch_);
         if (ec != ErrorCode::kOk)
         {
@@ -80,10 +86,10 @@ class acceptor
 
     template <class F>
     [[nodiscard]]
-    ErrorCode AsyncAccept(connection& peer, F&& handler, connection_options options = {}) noexcept
+    ErrorCode AsyncAccept(Connection& peer, F&& handler, ConnectionOptions options = {}) noexcept
     {
-        connection::CheckHandler<F, ErrorCode>();
-        if (!connection::ValidHandler(handler))
+        Connection::CheckHandler<F, ErrorCode>();
+        if (!Connection::ValidHandler(handler))
             return ErrorCode::kInvalidArgument;
         if (!IsOpen())
             return ErrorCode::kNotInitialized;
@@ -92,25 +98,25 @@ class acceptor
         auto ec = peer.PrepareState();
         if (ec != ErrorCode::kOk)
             return ec;
-        using stored = std::decay_t<F>;
-        struct operation : detail::connect_operation
+        using Stored = std::decay_t<F>;
+        struct Operation : detail::ConnectOperation
         {
-            stored handler;
-            operation(detail::connection_state& state, F&& f) noexcept
-                : detail::connect_operation(state), handler(std::forward<F>(f))
+            Stored handler;
+            Operation(detail::ConnectionState& state, F&& f) noexcept
+                : detail::ConnectOperation(state), handler(std::forward<F>(f))
             {
-                invoke = [](detail::async_operation* p) noexcept {
-                    auto* op = static_cast<operation*>(p);
+                invoke = [](detail::AsyncOperation* p) noexcept {
+                    auto* op = static_cast<Operation*>(p);
                     op->handler(op->result);
                 };
             }
         };
-        auto* op = context_.MakeOperation<operation>(*peer.state_, std::forward<F>(handler));
+        auto* op = context_.MakeOperation<Operation>(*peer.state_, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         op->acceptor_owner  = this;
-        op->detach_acceptor = [](detail::connect_operation* op) noexcept {
-            auto* self = static_cast<acceptor*>(op->acceptor_owner);
+        op->detach_acceptor = [](detail::ConnectOperation* op) noexcept {
+            auto* self = static_cast<Acceptor*>(op->acceptor_owner);
             for (auto** link = &self->pending_; *link; link = &(*link)->accept_next)
                 if (*link == op)
                 {
@@ -121,11 +127,11 @@ class acceptor
             op->acceptor_owner  = nullptr;
             op->detach_acceptor = nullptr;
         };
-        op->accept_next            = pending_;
-        pending_                   = op;
-        op->handshake_timeout      = options.handshake_timeout;
-        peer.state_->connecting    = op;
-        watch_.events              = POLLIN;
+        op->accept_next         = pending_;
+        pending_                = op;
+        op->handshake_timeout   = options.handshake_timeout;
+        peer.state_->connecting = op;
+        watch_.events           = POLLIN;
         context_.BeginOperation();
         OnReady();
         return ErrorCode::kOk;
@@ -155,7 +161,7 @@ class acceptor
         }
         watch_.events = 0;
     }
-    detail::connect_operation* WaitingAccept() noexcept
+    detail::ConnectOperation* WaitingAccept() noexcept
     {
         for (auto* op = pending_; op; op = op->accept_next)
             if (!op->state->socket)
@@ -182,14 +188,14 @@ class acceptor
         owns_path_ = false;
         return ErrorCode::kOk;
     }
-    io_context& context_;
+    IoContext& context_;
     UniqueFd socket_;
-    endpoint local_{""};
+    Endpoint local_{""};
     dev_t device_   = 0;
     ino_t inode_    = 0;
     bool owns_path_ = false;
-    detail::reactor_watch watch_;
-    detail::connect_operation* pending_ = nullptr;
+    detail::ReactorWatch watch_;
+    detail::ConnectOperation* pending_ = nullptr;
 };
 }  // namespace shm
 #endif

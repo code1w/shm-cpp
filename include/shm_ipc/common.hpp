@@ -34,8 +34,6 @@
 
 namespace shm {
 
-// memfd seal 常量：glibc 2.17 等老版本的 <fcntl.h> 未定义，而
-// <linux/fcntl.h> 与其 struct flock 定义冲突，故直接使用内核 UAPI 固定值
 #ifndef MFD_ALLOW_SEALING
 #define MFD_ALLOW_SEALING 0x0004U
 #endif
@@ -49,17 +47,15 @@ namespace shm {
 #define F_GET_SEALS 1034
 #endif
 
-// ---------------------------------------------------------------------------
-// UniqueFd — 移动语义 RAII 文件描述符包装
-// ---------------------------------------------------------------------------
-
-/** @brief 移动语义 RAII 文件描述符包装，禁止复制 */
 class [[nodiscard]] UniqueFd
 {
  public:
     UniqueFd() = default;
     explicit UniqueFd(int fd) noexcept : fd_(fd) {}
-    ~UniqueFd() { Reset(); }
+    ~UniqueFd()
+    {
+        Reset();
+    }
 
     UniqueFd(UniqueFd&& o) noexcept : fd_(std::exchange(o.fd_, -1)) {}
     UniqueFd& operator=(UniqueFd&& o) noexcept
@@ -79,7 +75,12 @@ class [[nodiscard]] UniqueFd
     {
         return fd_;
     }
-    int Release() noexcept { return std::exchange(fd_, -1); }
+
+    int Release() noexcept
+    {
+        return std::exchange(fd_, -1);
+    }
+
     void Reset(int fd = -1) noexcept
     {
         if (fd_ >= 0)
@@ -88,7 +89,11 @@ class [[nodiscard]] UniqueFd
         }
         fd_ = fd;
     }
-    explicit operator bool() const noexcept { return fd_ >= 0; }
+
+    explicit operator bool() const noexcept
+    {
+        return fd_ >= 0;
+    }
 
  private:
     int fd_ = -1;  ///< 持有的文件描述符，-1 表示无效
@@ -112,9 +117,7 @@ class MmapRegion
     }
 
     MmapRegion(MmapRegion&& o) noexcept
-        : addr_(std::exchange(o.addr_, MAP_FAILED)),
-          size_(o.size_),
-          mirrored_(o.mirrored_)
+        : addr_(std::exchange(o.addr_, MAP_FAILED)), size_(o.size_), mirrored_(o.mirrored_)
     {
         o.mirrored_ = false;
     }
@@ -126,10 +129,10 @@ class MmapRegion
             {
                 ::munmap(addr_, size_);
             }
-            addr_          = std::exchange(o.addr_, MAP_FAILED);
-            size_          = std::exchange(o.size_, 0);
-            mirrored_      = o.mirrored_;
-            o.mirrored_    = false;
+            addr_       = std::exchange(o.addr_, MAP_FAILED);
+            size_       = std::exchange(o.size_, 0);
+            mirrored_   = o.mirrored_;
+            o.mirrored_ = false;
         }
         return *this;
     }
@@ -161,9 +164,9 @@ class MmapRegion
         {
             ::munmap(addr_, size_);
         }
-        addr_        = addr;
-        size_        = size;
-        mirrored_    = false;
+        addr_     = addr;
+        size_     = size;
+        mirrored_ = false;
         return ErrorCode::kOk;
     }
 
@@ -249,12 +252,15 @@ class MmapRegion
     {
         return mirrored_;
     }
-    explicit operator bool() const noexcept { return addr_ != MAP_FAILED; }
+    explicit operator bool() const noexcept
+    {
+        return addr_ != MAP_FAILED;
+    }
 
  private:
-    void* addr_              = MAP_FAILED;  ///< mmap 起始地址（镜像时为 VA 预留起点）
-    std::size_t size_        = 0;           ///< munmap 长度（镜像时为 VA 预留长度）
-    bool mirrored_           = false;       ///< 数据区是否两圈镜像
+    void* addr_       = MAP_FAILED;  ///< mmap 起始地址（镜像时为 VA 预留起点）
+    std::size_t size_ = 0;           ///< munmap 长度（镜像时为 VA 预留长度）
+    bool mirrored_    = false;       ///< 数据区是否两圈镜像
 };
 
 // ---------------------------------------------------------------------------
@@ -290,12 +296,10 @@ enum class FdTag : uint32_t
 inline ErrorCode CreateMemfd(const char* name, std::size_t size, UniqueFd* out, int* sys_errno = nullptr) noexcept
 {
     if (!out || !name || size == 0)
-    {
         return ErrorCode::kInvalidArgument;
-    }
 
-    const int fd = static_cast<int>(::syscall(
-        __NR_memfd_create, name, static_cast<unsigned>(MFD_CLOEXEC | MFD_ALLOW_SEALING)));
+    const int fd =
+        static_cast<int>(::syscall(__NR_memfd_create, name, static_cast<unsigned>(MFD_CLOEXEC | MFD_ALLOW_SEALING)));
     if (fd < 0)
     {
         if (sys_errno)
@@ -330,8 +334,8 @@ namespace detail {
 struct IoDeadline
 {
     std::chrono::steady_clock::time_point end;
-    explicit IoDeadline(int timeout_ms)
-        : end(std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms)) {}
+    explicit IoDeadline(int timeout_ms) : end(std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms))
+    {}
 
     ErrorCode Wait(int fd, short events, int* sys_errno) const noexcept
     {
@@ -340,21 +344,25 @@ struct IoDeadline
             const auto remaining = end - std::chrono::steady_clock::now();
             if (remaining <= std::chrono::steady_clock::duration::zero())
             {
-                if (sys_errno) *sys_errno = ETIMEDOUT;
+                if (sys_errno)
+                    *sys_errno = ETIMEDOUT;
                 return ErrorCode::kTimeout;
             }
             const auto us = std::chrono::duration_cast<std::chrono::microseconds>(remaining).count();
-            const int ms = static_cast<int>(std::min<int64_t>((us + 999) / 1000, INT32_MAX));
+            const int ms  = static_cast<int>(std::min<int64_t>((us + 999) / 1000, INT32_MAX));
             pollfd pfd{fd, events, 0};
             const int rc = ::poll(&pfd, 1, ms);
-            if (rc > 0) return ErrorCode::kOk; // HUP/ERR 交由 sendmsg/recvmsg 解释
-            if (rc == 0) continue; // 用绝对时钟确认真正超时
-            if (errno != EINTR) return ErrnoFailure(errno, sys_errno);
+            if (rc > 0)
+                return ErrorCode::kOk;  // HUP/ERR 交由 sendmsg/recvmsg 解释
+            if (rc == 0)
+                continue;  // 用绝对时钟确认真正超时
+            if (errno != EINTR)
+                return ErrnoFailure(errno, sys_errno);
         }
     }
 };
 
-} // namespace detail
+}  // namespace detail
 
 namespace detail {
 
@@ -461,16 +469,18 @@ inline ErrorCode CreateEventfd(UniqueFd* out, int* sys_errno = nullptr) noexcept
 inline ErrorCode ValidateNotifyEventfd(int fd, int* sys_errno = nullptr) noexcept
 {
     const int flags = ::fcntl(fd, F_GETFL);
-    if (flags < 0) return ErrnoFailure(errno, sys_errno);
-    if (!(flags & O_NONBLOCK)) return ErrorCode::kProtocol;
+    if (flags < 0)
+        return ErrnoFailure(errno, sys_errno);
+    if (!(flags & O_NONBLOCK))
+        return ErrorCode::kProtocol;
     char path[64];
     std::snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
     char target[64];
     const ssize_t n = ::readlink(path, target, sizeof(target));
-    if (n < 0) return ErrnoFailure(errno, sys_errno);
+    if (n < 0)
+        return ErrnoFailure(errno, sys_errno);
     constexpr char expected[] = "anon_inode:[eventfd]";
-    if (n != static_cast<ssize_t>(sizeof(expected) - 1) ||
-        std::memcmp(target, expected, sizeof(expected) - 1) != 0)
+    if (n != static_cast<ssize_t>(sizeof(expected) - 1) || std::memcmp(target, expected, sizeof(expected) - 1) != 0)
         return ErrorCode::kProtocol;
     return ErrorCode::kOk;
 }
@@ -556,12 +566,14 @@ inline ErrorCode ListenUnixSocket(std::string_view path, UniqueFd* out, int back
         return ErrnoToErrorCode(errno);
     }
     // bind 已创建路径。记录节点身份，listen 失败时只回收本次创建的入口。
-    struct stat bound{};
+    struct stat bound
+    {};
     const bool have_identity = ::lstat(cpath, &bound) == 0 && S_ISSOCK(bound.st_mode);
     if (::listen(sfd.Get(), backlog) < 0)
     {
         const int err = errno;
-        struct stat current{};
+        struct stat current
+        {};
         if (have_identity && ::lstat(cpath, &current) == 0 && S_ISSOCK(current.st_mode) &&
             current.st_dev == bound.st_dev && current.st_ino == bound.st_ino)
         {
@@ -620,27 +632,34 @@ inline ErrorCode ConnectUnixSocket(std::string_view path, UniqueFd* out, int* sy
     {
         if (std::chrono::steady_clock::now() >= deadline.end)
             return ErrnoFailure(ETIMEDOUT, sys_errno);
-        if (::connect(sfd.Get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) break;
+        if (::connect(sfd.Get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0)
+            break;
         const int err = errno;
-        if (err == EINTR) continue;
+        if (err == EINTR)
+            continue;
         if (err == EAGAIN || err == EWOULDBLOCK)
         {
             // AF_UNIX 队列满时尚未开始连接；POLLOUT 可能立即返回，必须限速重试。
-            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-                deadline.end - std::chrono::steady_clock::now()).count();
-            if (remaining <= 0) return ErrnoFailure(ETIMEDOUT, sys_errno);
+            const auto remaining =
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline.end - std::chrono::steady_clock::now())
+                    .count();
+            if (remaining <= 0)
+                return ErrnoFailure(ETIMEDOUT, sys_errno);
             if (::poll(nullptr, 0, static_cast<int>(std::min<int64_t>(remaining, 10))) < 0 && errno != EINTR)
                 return ErrnoFailure(errno, sys_errno);
             continue;
         }
-        if (err != EINPROGRESS && err != EALREADY) return ErrnoFailure(err, sys_errno);
+        if (err != EINPROGRESS && err != EALREADY)
+            return ErrnoFailure(err, sys_errno);
         const ErrorCode ec = deadline.Wait(sfd.Get(), POLLOUT, sys_errno);
-        if (ec != ErrorCode::kOk) return ec;
+        if (ec != ErrorCode::kOk)
+            return ec;
         int socket_error = 0;
         socklen_t length = sizeof(socket_error);
         if (::getsockopt(sfd.Get(), SOL_SOCKET, SO_ERROR, &socket_error, &length) != 0)
             return ErrnoFailure(errno, sys_errno);
-        if (socket_error != 0) return ErrnoFailure(socket_error, sys_errno);
+        if (socket_error != 0)
+            return ErrnoFailure(socket_error, sys_errno);
         break;
     }
     const int flags = ::fcntl(sfd.Get(), F_GETFL);

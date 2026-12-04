@@ -9,14 +9,14 @@
 │  应用层                                              │
 │  应用 POD 结构体 / protobuf Message                  │
 └──────────────────────┬──────────────────────────────┘
-                       │ connection / Send 使用 pod_message_codec<T> / protobuf_message_codec<T>
+                       │ Connection / Send 使用 PodMessageCodec<T> / ProtobufMessageCodec<T>
                        ▼
 ┌─────────────────────────────────────────────────────┐
 │  类型编解码层（message_codec.hpp）                    │
 │  职责：序列化具体类型，写入类型标识 + 数据体           │
 │  产出：payload 字节流                                │
 └──────────────────────┬──────────────────────────────┘
-                       │ 调用 EncodeFrame / Send / connection::TrySendMessage
+                       │ 调用 EncodeFrame / Send / Connection::TrySendMessage
                        ▼
 ┌─────────────────────────────────────────────────────┐
 │  帧层（codec.hpp / frame_reader.hpp）                │
@@ -97,9 +97,9 @@ FrameReader 通过 `Peek` 窥探 ring 中的数据，解析 MsgHeader 确定帧�
 
 ### 类型编解码层：message_codec.hpp
 
-**职责**：将具体类型序列化为 payload 字节、从 payload 反序列化回对象。定义 payload 的内部格式。codec 是一个编译期概念（`EncodedSize` / `Encode` / `Decode` 三个 noexcept 成员），`connection` 的 `StartReceive` / `TrySendMessage(s)` / `AsyncSendMessage` 以模板参数接收任意满足该概念的 codec，没有虚调用。
+**职责**：将具体类型序列化为 payload 字节、从 payload 反序列化回对象。定义 payload 的内部格式。codec 是一个编译期概念（`EncodedSize` / `Encode` / `Decode` 三个 noexcept 成员），`Connection` 的 `StartReceive` / `TrySendMessage(s)` / `AsyncSendMessage` 以模板参数接收任意满足该概念的 codec，没有虚调用。
 
-#### pod_message_codec\<T\>
+#### PodMessageCodec\<T\>
 
 适用于 `trivially_copyable` 的 POD 结构体。
 
@@ -115,7 +115,7 @@ payload 格式：
 - `tag` 由 `SHM_IPC_REGISTER_POD(Type, value)`（`message_header.hpp`）在编译期绑定到 `TypeTag<T>`，接收时校验，不匹配返回 `kProtocol`
 - 编码 = memcpy，解码 = memcpy；`Decode` 写入调用方传入的 `T&`，跨回调复用同一个对象，无逐消息堆分配
 
-#### protobuf_message_codec\<T\>
+#### ProtobufMessageCodec\<T\>
 
 适用于 protobuf Message 类型，需要 `3rd/protobuf`。
 
@@ -128,7 +128,7 @@ payload 格式：
 └──────────────────────────┘
 ```
 
-- 类型由 `connection` 的编译期 codec 参数绑定，不再写 `type_name` 前缀
+- 类型由 `Connection` 的编译期 codec 参数绑定，不再写 `type_name` 前缀
 - `Encode` 直接序列化到 ring 预留空间（`Reserve`），解析由应用处理借用视图并检查返回值；protobuf 内部的分配策略不由传输层接管
 
 **这层不知道什么**：MsgHeader 的格式、ring buffer 的容量和回绕机制；也不得调用连接管理或收发方法。
@@ -137,13 +137,13 @@ payload 格式：
 
 ## 数据流示例
 
-### 写入路径（connection::TrySendMessage 以 pod_message_codec 为例）
+### 写入路径（Connection::TrySendMessage 以 PodMessageCodec 为例）
 
 ```
-connection::TrySendMessage(codec, msg)
+Connection::TrySendMessage(codec, msg)
   │
   ├─ length = codec.EncodedSize(msg) = 4 + sizeof(T)
-  ├─ connection_state::SendFrames(count = 1)
+  ├─ ConnectionState::SendFrames(count = 1)
   │
   └─ ChannelBatchWriter                       ← 传输层
        ├─ FreeBytes() 检查 ≥ 8 + length
@@ -153,13 +153,13 @@ connection::TrySendMessage(codec, msg)
        └─ Flush() + NotifyPeer()              ← 传输层
 ```
 
-### 读取路径（connection::StartReceive）
+### 读取路径（Connection::StartReceive）
 
 ```
-io_context::Run → reactor_.probe() → connection_state::DrainStream()
+IoContext::Run → reactor_.probe() → ConnectionState::DrainStream()
   │
   ├─ Peek(seg1, seg2)                         ← 传输层：整段连续快照，镜像映射下永远单段
-  ├─ 内联解析 MsgHeader，校验 len，切片为 message_view
+  ├─ 内联解析 MsgHeader，校验 len，切片为 MessageView
   ├─ subscription->deliver(view)              ← 直接投递给用户 handler（不排 completion）
   │    └─ typed 版本：codec.decode(view.bytes, output) → handler(ec, output)
   ├─ 处理完快照内全部完整帧（默认每轮 ≤ 256 条）
@@ -174,4 +174,4 @@ io_context::Run → reactor_.probe() → connection_state::DrainStream()
 |------|------|----------|
 | 传输层 | `ringbuf.hpp`, `ring_channel.hpp` | RingBuf, BatchWriter, RingChannel, Peek/CommitRead |
 | 帧层 | `codec.hpp`, `frame_reader.hpp`, `message_header.hpp` | MsgHeader, Encode/Decode, Send, FrameReader, TypeTag |
-| 类型编解码层 | `message_codec.hpp` | pod_message_codec, protobuf_message_codec |
+| 类型编解码层 | `message_codec.hpp` | PodMessageCodec, ProtobufMessageCodec |

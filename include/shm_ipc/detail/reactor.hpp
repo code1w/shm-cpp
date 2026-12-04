@@ -18,9 +18,9 @@ enum class probe_status
 
 // Intrusive subscriptions: the I/O object owns the slot, the reactor owns only
 // its identity. Dispatch snapshots identities rather than object addresses.
-struct reactor_watch
+struct ReactorWatch
 {
-    reactor_watch* next                   = nullptr;
+    ReactorWatch* next                    = nullptr;
     uint64_t id                           = 0;
     int fd                                = -1;
     short events                          = 0;
@@ -29,20 +29,20 @@ struct reactor_watch
     probe_status (*probe)(void*) noexcept = nullptr;
 };
 
-class reactor
+class Reactor
 {
  public:
-    reactor() noexcept                 = default;
-    reactor(const reactor&)            = delete;
-    reactor& operator=(const reactor&) = delete;
-    ~reactor()
+    Reactor() noexcept                 = default;
+    Reactor(const Reactor&)            = delete;
+    Reactor& operator=(const Reactor&) = delete;
+    ~Reactor()
     {
         delete[] pollfds_;
         delete[] identities_;
     }
 
     [[nodiscard]]
-    ErrorCode Attach(reactor_watch& watch) noexcept
+    ErrorCode Attach(ReactorWatch& watch) noexcept
     {
         if (watch.id || watch.fd < 0 || !watch.ready || !next_id_)
             return ErrorCode::kInvalidArgument;
@@ -53,7 +53,7 @@ class reactor
         return ErrorCode::kOk;
     }
 
-    void Detach(reactor_watch& watch) noexcept
+    void Detach(ReactorWatch& watch) noexcept
     {
         for (auto** link = &head_; *link; link = &(*link)->next)
         {
@@ -127,7 +127,10 @@ class reactor
         return ErrnoToErrorCode(errno);
     }
 
-    bool WakeReady() const noexcept { return pollfds_[count_ - 1].revents != 0; }
+    bool WakeReady() const noexcept
+    {
+        return pollfds_[count_ - 1].revents != 0;
+    }
 
     void Dispatch() noexcept
     {
@@ -142,15 +145,15 @@ class reactor
     }
 
  private:
-    reactor_watch* Find(uint64_t id) noexcept
+    ReactorWatch* Find(uint64_t id) noexcept
     {
         for (auto* w = head_; w; w = w->next)
             if (w->id == id)
                 return w;
         return nullptr;
     }
-    reactor_watch* head_ = nullptr;
-    uint64_t next_id_    = 1;
+    ReactorWatch* head_ = nullptr;
+    uint64_t next_id_   = 1;
     std::size_t size_ = 0, capacity_ = 0, count_ = 0;
     pollfd* pollfds_      = nullptr;
     uint64_t* identities_ = nullptr;

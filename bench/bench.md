@@ -6,10 +6,10 @@
 
 | 目标 | 内容 |
 | --- | --- |
-| `bench_shm` / `bench_socket` | 裸传输层 ping-pong：`fork()` + `socketpair()`。SHM 侧零拷贝读（`peek_read`/`commit_read`）+ busy-poll，无 eventfd；socket 侧为 Unix socket echo。输出 RTT 与吞吐 |
+| `bench_shm` / `bench_socket` | 裸传输层 ping-pong：`fork()` + `socketpair()`。SHM 侧零拷贝读（`peek_read`/`commit_read`）+ busy-poll，无 eventfd；socket 侧为 Unix socket echo。输出 RTT 与吞吐。`bench_socket [CLIENT_CPU] [SERVER_CPU]` 可把两端分别绑核（缺省不绑） |
 | `bench_batch` | 单向写入：逐条写入 vs 批量写入，见 [bench_batch.md](bench_batch.md) |
 | `bench_codec` | `Encode` / `Decode` 内存往返，`Send` + `FrameReader` 跨进程 vs 裸 `TryWrite` 的逐帧开销 |
-| `bench_async_server` / `bench_async_echo` | Asio 风格接口 1KiB 随机 batch echo：双方持久订阅 + 批量提交，客户端输出 JSON（`rpc_s`、`p50_ns`、`p99_ns`、`batch_mean`） |
+| `bench_async_server` / `bench_async_echo` | Asio 风格接口 1KiB 随机 batch echo：双方持久订阅 + 批量提交，客户端输出 JSON（`rpc_s`、`p50_ns`、`p99_ns`、`batch_mean`）。`BATCH_MAX` 上限 2^20，超过环容量（约 8180 条）的 batch 由背压分多次 flush |
 | `bench_decoded_server` | 与 `bench_async_server` 同源，服务端先解码为 POD 再回复（`SHM_ECHO_DECODE_REPLY`），用于评估 codec 开销 |
 
 ### 运行 Asio 风格基准
@@ -23,11 +23,11 @@ taskset -c 13 build/bench_async_echo /tmp/shm-bench.socket 1 64 10 1      # 随�
 taskset -c 13 build/bench_async_echo /tmp/shm-bench.socket 1 1 10 1       # batch=1 串行 ping-pong
 ```
 
-客户端测完自动退出，服务端需 SIGTERM/SIGINT 停止。两端务必绑定到不同的物理核：busy 侧每个 `io_context` 会持续占用一个逻辑 CPU。冒烟参考（2026-12-02，本机，随机 batch 1–128，10 s）：约 3.16 M RPC/s，P50 13.6 µs；batch 1 约 0.96 M RPC/s，P50 0.9 µs。
+客户端测完自动退出，服务端需 SIGTERM/SIGINT 停止。两端务必绑定到不同的物理核：busy 侧每个 `IoContext` 会持续占用一个逻辑 CPU。冒烟参考（2026-12-02，本机，随机 batch 1–128，10 s）：约 3.16 M RPC/s，P50 13.6 µs；batch 1 约 0.96 M RPC/s，P50 0.9 µs。
 
 ## 归档结果
 
-见 [results/README.md](results/README.md)。其中 `2026-12-01_main_shm_busy_vs_socket/`（SHM busy vs Unix socket：15 尺寸 × 随机 batch + 串行 ping-pong + 双方 CPU 成本）、`2026-12-01_controlled_asio_vs_legacy_busy/` 与 `2026-12-01_legacy_any_vs_typed_busy/` 均在旧接口删除前测得，作为历史记录保留。
+见 [results/README.md](results/README.md)。当前只保留最近一次：`2026-12-03_shm_vs_socket/`（SHM vs Unix socket：1024 B 串行 ping-pong 各 3 轮、SHM 随机 batch 1–64、socket 全尺寸基线与 CPU 成本）。2026-12-01 用旧接口 `bench_acceptance` 测得的三个目录已按备忘移除，内容见 git 历史。
 
 ## 历史数据：裸 ring vs Unix socket
 
@@ -93,4 +93,4 @@ SHM benchmark 采用两项优化：
 
 ## 应用层忙轮询模式
 
-Asio 风格接口通过 `io_context::SetBusyPolling(true)` 启用直接轮询接收，`bench_async_server` / `bench_async_echo` 以参数开启。调用方式、CPU 代价及控制 fd 检查契约见 [shm_busy_poll.md](../docs/shm_busy_poll.md)。应用层结果与上面的裸 ring 历史数据分别解读。
+Asio 风格接口通过 `IoContext::SetBusyPolling(true)` 启用直接轮询接收，`bench_async_server` / `bench_async_echo` 以参数开启。调用方式、CPU 代价及控制 fd 检查契约见 [shm_busy_poll.md](../docs/shm_busy_poll.md)。应用层结果与上面的裸 ring 历史数据分别解读。

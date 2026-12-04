@@ -34,16 +34,19 @@ template <uint32_t BufSize = 64 * 1024, uint32_t MaxBufSize = UINT32_MAX>
 class FrameReader
 {
  public:
-    FrameReader() { buf_.reserve(BufSize); }
+    FrameReader()
+    {
+        buf_.reserve(BufSize);
+    }
 
     virtual ~FrameReader() = default;
 
-    FrameReader(const FrameReader&) = delete;
+    FrameReader(const FrameReader&)            = delete;
     FrameReader& operator=(const FrameReader&) = delete;
     // 仅移动构造转移待提交帧；移动赋值会丢失目标待提交帧，故禁用。
     FrameReader(FrameReader&& other) noexcept
-        : hdr_(other.hdr_), pending_commit_(std::exchange(other.pending_commit_, 0)),
-          buf_(std::move(other.buf_)) {}
+        : hdr_(other.hdr_), pending_commit_(std::exchange(other.pending_commit_, 0)), buf_(std::move(other.buf_))
+    {}
     FrameReader& operator=(FrameReader&&) = delete;
 
     /**
@@ -80,7 +83,8 @@ class FrameReader
         uint32_t seg2_len = 0;
 
         const int peek = ch.Peek(&seg1, &seg1_len, &seg2, &seg2_len);
-        if (peek == -2) return -3;  // 控制头损坏，同协议错误处理
+        if (peek == -2)
+            return -3;  // 控制头损坏，同协议错误处理
         if (peek != 0)
         {
             return -1;

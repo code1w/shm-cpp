@@ -15,11 +15,28 @@
 #include <vector>
 
 #include <sys/socket.h>
+#include <sched.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 namespace {
+
+/**
+ * @brief 将当前进程绑定到指定 CPU（与 SHM 基准的 taskset 绑核方式对等）
+ * @param cpu  CPU 编号；失败时打印 errno 并以退出码 1 结束进程
+ */
+void PinToCpu(int cpu)
+{
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    if (::sched_setaffinity(0, sizeof(set), &set) != 0)
+    {
+        std::perror("sched_setaffinity");
+        std::_Exit(1);
+    }
+}
 
 /**
  * @brief 完整写入 len 字节，处理短写
@@ -78,7 +95,7 @@ struct TestCase
     int rounds;            ///< 测试轮次
 };
 
-constexpr std::array<TestCase, 11> kTests = {{
+constexpr std::array<TestCase, 13> kTests = {{
     {64, 100000},
     {128, 100000},
     {256, 100000},
@@ -86,7 +103,9 @@ constexpr std::array<TestCase, 11> kTests = {{
     {1024, 50000},
     {2048, 50000},
     {4096, 50000},
+    {8192, 20000},
     {16384, 20000},
+    {32768, 10000},
     {65536, 10000},
     {262144, 7000},
     {524288, 5000},
@@ -160,8 +179,12 @@ void RunClient(int fd)
 
 }  // anonymous namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    // 可选参数：bench_socket [CLIENT_CPU] [SERVER_CPU]，缺省不绑核
+    const int client_cpu = argc > 1 ? std::atoi(argv[1]) : -1;
+    const int server_cpu = argc > 2 ? std::atoi(argv[2]) : -1;
+
     int sv[2];
     if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
     {
@@ -187,12 +210,20 @@ int main()
     {
         // 子进程 = 服务端
         ::close(sv[0]);
+        if (server_cpu >= 0)
+        {
+            PinToCpu(server_cpu);
+        }
         RunServer(sv[1]);
     }
     else
     {
         // 父进程 = 客户端
         ::close(sv[1]);
+        if (client_cpu >= 0)
+        {
+            PinToCpu(client_cpu);
+        }
         RunClient(sv[0]);
         ::waitpid(pid, nullptr, 0);
     }

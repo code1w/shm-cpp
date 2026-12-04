@@ -62,16 +62,16 @@ extern "C" ssize_t __wrap_write(int fd, const void* p, size_t n)
 struct fixture
 {
     char path[96];
-    shm::io_context context;
-    shm::acceptor listener{context};
-    shm::connection sender{context}, receiver{context};
+    shm::IoContext context;
+    shm::Acceptor listener{context};
+    shm::Connection sender{context}, receiver{context};
     explicit fixture(bool busy = false)
     {
         std::snprintf(path, sizeof(path), "/tmp/shm-batch-send-%d", getpid());
         CHECK(context.SetBusyPolling(busy) == E::kOk);
-        CHECK(listener.Open(shm::endpoint(path)) == E::kOk);
+        CHECK(listener.Open(shm::Endpoint(path)) == E::kOk);
         CHECK(listener.AsyncAccept(receiver, [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
-        CHECK(sender.AsyncConnect(shm::endpoint(path), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
+        CHECK(sender.AsyncConnect(shm::Endpoint(path), [](E ec) noexcept { CHECK(ec == E::kOk); }) == E::kOk);
         CHECK(context.Run() == E::kOk && context.Restart() == E::kOk);
     }
     ~fixture() { CHECK(listener.Close() == E::kOk); }
@@ -79,7 +79,7 @@ struct fixture
     void drain(unsigned count, F verify)
     {
         unsigned received = 0;
-        CHECK(receiver.StartReceive([&](E ec, shm::message_view view) noexcept -> E {
+        CHECK(receiver.StartReceive([&](E ec, shm::MessageView view) noexcept -> E {
             if (ec != E::kOk)
             {
                 CHECK(ec == E::kCancelled);
@@ -94,14 +94,14 @@ struct fixture
         CHECK(context.Restart() == E::kOk);
     }
 };
-struct visible_codec : shm::pod_message_codec<packet>
+struct visible_codec : shm::PodMessageCodec<packet>
 {
-    shm::connection* receiver;
+    shm::Connection* receiver;
     unsigned fail_at;
-    E Encode(const packet& p, shm::mutable_buffer out) const noexcept
+    E Encode(const packet& p, shm::MutableBuffer out) const noexcept
     {
         CHECK(receiver->ReadableBytes() == 0);  // No earlier frame published yet.
-        const auto ec = shm::pod_message_codec<packet>::Encode(p, out);
+        const auto ec = shm::PodMessageCodec<packet>::Encode(p, out);
         if (ec != E::kOk)
             return ec;
         return p.value == fail_at ? E::kInvalidArgument : E::kOk;
@@ -118,29 +118,29 @@ static void prefix_and_retry(bool busy)
     CHECK(f.sender.TrySendMessages(codec, messages.data(), messages.size(), sent) == E::kInvalidArgument);
     CHECK(sent == 2 && f.sender.IsOpen());
     CHECK(f.receiver.ReadableBytes() == 2 * (sizeof(packet) + 12));
-    f.drain(2, [](shm::message_view v, unsigned i) {
+    f.drain(2, [](shm::MessageView v, unsigned i) {
         packet decoded{};
-        CHECK(shm::pod_message_codec<packet>{}.Decode(v.bytes, decoded) == E::kOk);
+        CHECK(shm::PodMessageCodec<packet>{}.Decode(v.bytes, decoded) == E::kOk);
         CHECK(v.sequence == i && decoded.value == i);
     });
     const packet* remaining[] = {&messages[2], &messages[3]};
     codec.fail_at             = 99;
     CHECK(f.sender.TrySendMessages(codec, remaining, 2, sent) == E::kOk && sent == 2);
-    f.drain(2, [](shm::message_view v, unsigned i) {
+    f.drain(2, [](shm::MessageView v, unsigned i) {
         packet decoded{};
-        CHECK(shm::pod_message_codec<packet>{}.Decode(v.bytes, decoded) == E::kOk);
+        CHECK(shm::PodMessageCodec<packet>{}.Decode(v.bytes, decoded) == E::kOk);
         CHECK(v.sequence == i + 2 && decoded.value == i + 2);
     });
     packet* invalid[] = {&messages[0], nullptr};
     CHECK(f.sender.TrySendMessages(invalid, 2, sent) == E::kInvalidArgument && sent == 1);
-    f.drain(1, [](shm::message_view v, unsigned) { CHECK(v.sequence == 4); });
+    f.drain(1, [](shm::MessageView v, unsigned) { CHECK(v.sequence == 4); });
     CHECK(f.sender.TrySendMessages(static_cast<const packet*>(nullptr), 1, sent) == E::kInvalidArgument && sent == 0);
     codec.fail_at = 0;
     CHECK(f.sender.TrySendMessages(codec, messages.data(), 1, sent) == E::kInvalidArgument && sent == 0);
     CHECK(f.sender.IsOpen() && f.receiver.ReadableBytes() == 0);
     codec.fail_at = 99;
     CHECK(f.sender.TrySendMessages(codec, messages.data(), 1, sent) == E::kOk && sent == 1);
-    f.drain(1, [](shm::message_view v, unsigned) { CHECK(v.sequence == 5); });
+    f.drain(1, [](shm::MessageView v, unsigned) { CHECK(v.sequence == 5); });
 }
 static void full_ring(bool busy)
 {
@@ -162,16 +162,16 @@ static void full_ring(bool busy)
     CHECK(f.sender.TrySendMessages(&p, 1, sent) == E::kWouldBlock && sent == 0);
     f.sender.Cancel();
     CHECK(f.context.Run() == E::kOk && cancelled && f.context.Restart() == E::kOk);
-    f.drain(static_cast<unsigned>(prefix), [](shm::message_view v, unsigned i) { CHECK(v.sequence == i); });
+    f.drain(static_cast<unsigned>(prefix), [](shm::MessageView v, unsigned i) { CHECK(v.sequence == i); });
     CHECK(f.sender.TrySendMessages(messages.data() + prefix, messages.size() - prefix, sent) == E::kOk);
     CHECK(sent == messages.size() - prefix);
     f.drain(static_cast<unsigned>(sent),
-            [prefix](shm::message_view v, unsigned i) { CHECK(v.sequence == prefix + i); });
+            [prefix](shm::MessageView v, unsigned i) { CHECK(v.sequence == prefix + i); });
 }
 struct raw_codec
 {
-    std::size_t EncodedSize(const shm::const_buffer& b) const noexcept { return b.size; }
-    E Encode(const shm::const_buffer& b, shm::mutable_buffer out) const noexcept
+    std::size_t EncodedSize(const shm::ConstBuffer& b) const noexcept { return b.size; }
+    E Encode(const shm::ConstBuffer& b, shm::MutableBuffer out) const noexcept
     {
         if (b.size && !b.data)
             return E::kInvalidArgument;
@@ -189,35 +189,35 @@ static void ordinary_wrap_and_no_memory()
     fail_mirror = true;
     fixture f;
     fail_mirror                     = false;
-    const shm::const_buffer large[] = {{storage.get(), capacity / 2 - 24}, {storage.get(), capacity / 2 - 24}};
+    const shm::ConstBuffer large[] = {{storage.get(), capacity / 2 - 24}, {storage.get(), capacity / 2 - 24}};
     std::size_t sent                = 0;
     CHECK(f.sender.TrySendMessages(raw_codec{}, large, 2, sent) == E::kOk && sent == 2);
-    f.drain(2, [](shm::message_view v, unsigned i) { CHECK(v.sequence == i && v.bytes.size == capacity / 2 - 24); });
+    f.drain(2, [](shm::MessageView v, unsigned i) { CHECK(v.sequence == i && v.bytes.size == capacity / 2 - 24); });
     // Writer is now 32 bytes before the tail: first 24-byte frame fits,
     // second crosses the tail and needs an allocating staging buffer.
-    const shm::const_buffer small[] = {{storage.get(), 16}, {storage.get(), 16}};
+    const shm::ConstBuffer small[] = {{storage.get(), 16}, {storage.get(), 16}};
     fail_array_after                = 0;
     CHECK(f.sender.TrySendMessages(raw_codec{}, small, 2, sent) == E::kNoMemory && sent == 1);
     CHECK(f.sender.IsOpen() && f.receiver.ReadableBytes() == 24);
-    f.drain(1, [](shm::message_view v, unsigned) { CHECK(v.sequence == 2 && v.bytes.size == 16); });
+    f.drain(1, [](shm::MessageView v, unsigned) { CHECK(v.sequence == 2 && v.bytes.size == 16); });
     CHECK(f.sender.TrySendMessages(raw_codec{}, small + 1, 1, sent) == E::kOk && sent == 1);
-    f.drain(1, [](shm::message_view v, unsigned) {
+    f.drain(1, [](shm::MessageView v, unsigned) {
         CHECK(v.sequence == 3 && v.bytes.size == 16);
         for (std::size_t i = 0; i < v.bytes.size; ++i)
             CHECK(static_cast<const char*>(v.bytes.data)[i] == 42);
     });
-    const shm::const_buffer oversize{storage.get(), capacity / 2};
+    const shm::ConstBuffer oversize{storage.get(), capacity / 2};
     CHECK(f.sender.TrySendMessages(raw_codec{}, &oversize, 1, sent) == E::kInvalidArgument && sent == 0);
     CHECK(f.sender.IsOpen());
-    const shm::const_buffer empty{nullptr, 0};
+    const shm::ConstBuffer empty{nullptr, 0};
     CHECK(f.sender.TrySendMessages(raw_codec{}, &empty, 1, sent) == E::kOk && sent == 1);
-    f.drain(1, [](shm::message_view v, unsigned) { CHECK(v.sequence == 4 && v.bytes.size == 0); });
+    f.drain(1, [](shm::MessageView v, unsigned) { CHECK(v.sequence == 4 && v.bytes.size == 0); });
 }
 static void notification(bool fail)
 {
     fixture f;
-    shm::steady_timer timer(f.context);
-    CHECK(f.receiver.StartReceive([](E ec, shm::message_view) noexcept -> E {
+    shm::SteadyTimer timer(f.context);
+    CHECK(f.receiver.StartReceive([](E ec, shm::MessageView) noexcept -> E {
         CHECK(ec == E::kCancelled);
         return E::kOk;
     }) == E::kOk);
@@ -249,13 +249,13 @@ static void protobuf_batch()
         pointers[i] = &messages[i];
     }
     std::size_t sent = 0;
-    CHECK(f.sender.TrySendMessages(shm::protobuf_message_codec<chain_bench_pb::Rpc>{}, pointers.data(),
+    CHECK(f.sender.TrySendMessages(shm::ProtobufMessageCodec<chain_bench_pb::Rpc>{}, pointers.data(),
                                      pointers.size(), sent) == E::kOk);
     CHECK(sent == messages.size());
-    CHECK(f.sender.TrySendMessages(shm::protobuf_message_codec<chain_bench_pb::Rpc>{}, messages.data(),
+    CHECK(f.sender.TrySendMessages(shm::ProtobufMessageCodec<chain_bench_pb::Rpc>{}, messages.data(),
                                      messages.size(), sent) == E::kOk);
     CHECK(sent == messages.size());
-    f.drain(static_cast<unsigned>(2 * sent), [](shm::message_view view, unsigned i) {
+    f.drain(static_cast<unsigned>(2 * sent), [](shm::MessageView view, unsigned i) {
         chain_bench_pb::Rpc parsed;
         CHECK(parsed.ParseFromArray(view.bytes.data, static_cast<int>(view.bytes.size)));
         CHECK(parsed.has_sequence() && parsed.sequence() == i % 16 && view.sequence == i);
@@ -264,8 +264,8 @@ static void protobuf_batch()
 #endif
 int main()
 {
-    shm::io_context context;
-    shm::connection unopened(context);
+    shm::IoContext context;
+    shm::Connection unopened(context);
     std::size_t sent = 99;
     CHECK(unopened.TrySendMessages(static_cast<const packet*>(nullptr), 0, sent) == E::kOk && sent == 0);
     packet p{};

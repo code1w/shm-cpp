@@ -4,23 +4,23 @@
 
 namespace shm::detail {
 template <std::size_t Capacity>
-struct channel_access
+struct ChannelAccess
 {
-    using channel = RingChannel<Capacity>;
-    using ring    = RingBuf<Capacity>;
-    using writer  = typename ring::BatchWriter;
-    static ErrorCode Prepare(channel& ch, ChannelRole role) noexcept
+    using Channel = RingChannel<Capacity>;
+    using Ring    = RingBuf<Capacity>;
+    using Writer  = typename Ring::BatchWriter;
+    static ErrorCode Prepare(Channel& ch, ChannelRole role) noexcept
     {
-        auto ec = ch.CreateWriteRing(role == ChannelRole::kClient ? "client_to_server" : "server_to_client");
+        auto ec = ch.CreateWriteRing(role == ChannelRole::kClient ? "cpeer" : "speer");
         if (ec != ErrorCode::kOk)
             return ec;
         return ch.CreateNotifyEventfd(nullptr);
     }
-    static int LocalFd(channel& ch, unsigned index) noexcept
+    static int LocalFd(Channel& ch, unsigned index) noexcept
     {
         return index ? ch.notify_read_fd_.Get() : ch.write_memfd_.Get();
     }
-    static ErrorCode Adopt(channel& ch, unsigned index, UniqueFd fd) noexcept
+    static ErrorCode Adopt(Channel& ch, unsigned index, UniqueFd fd) noexcept
     {
         if (index == 0)
         {
@@ -32,15 +32,15 @@ struct channel_access
             ch.notify_write_fd_ = std::move(fd);
         return ec;
     }
-    static writer StartWrite(channel& ch) noexcept
+    static Writer StartWrite(Channel& ch) noexcept
     {
-        return writer(ch.write_region_.Get(), ch.write_region_.Mirrored());
+        return Writer(ch.write_region_.Get(), ch.write_region_.Mirrored());
     }
-    static ErrorCode Notify(channel& ch) noexcept
+    static ErrorCode Notify(Channel& ch) noexcept
     {
         if (!ch.notify_write_fd_)
             return ErrorCode::kNotInitialized;
-        if (!ring::ShouldNotify(ch.write_region_.Get()))
+        if (!Ring::ShouldNotify(ch.write_region_.Get()))
             return ErrorCode::kOk;
         uint64_t one = 1;
         ssize_t n;

@@ -6,28 +6,28 @@
 #include "detail/connection_state.hpp"
 
 namespace shm {
-class acceptor;
-struct connection_options
+class Acceptor;
+struct ConnectionOptions
 {
     std::chrono::milliseconds handshake_timeout{5000};
 };
-struct receive_options
+struct ReceiveOptions
 {
     uint32_t max_messages_per_turn = 256;  // 0 drains until no complete message remains.
 };
 
 // A movable, single-context connection. Outstanding operations pin its state;
 // destruction cancels waiting operations without invoking application code.
-class connection
+class Connection
 {
-    friend class acceptor;
+    friend class Acceptor;
 
  public:
-    explicit connection(io_context& context) noexcept : context_(&context) {}
-    connection(const connection&)            = delete;
-    connection& operator=(const connection&) = delete;
-    connection(connection&& other) noexcept : context_(other.context_), state_(std::exchange(other.state_, nullptr)) {}
-    connection& operator=(connection&& other) noexcept
+    explicit Connection(IoContext& context) noexcept : context_(&context) {}
+    Connection(const Connection&)            = delete;
+    Connection& operator=(const Connection&) = delete;
+    Connection(Connection&& other) noexcept : context_(other.context_), state_(std::exchange(other.state_, nullptr)) {}
+    Connection& operator=(Connection&& other) noexcept
     {
         if (this != &other)
         {
@@ -39,15 +39,21 @@ class connection
         }
         return *this;
     }
-    ~connection()
+    ~Connection()
     {
         Close();
         if (state_)
             state_->ReleaseOwner();
     }
 
-    executor GetExecutor() noexcept { return context_->GetExecutor(); }
-    bool IsOpen() const noexcept { return state_ && state_->established && !state_->closed; }
+    Executor GetExecutor() noexcept
+    {
+        return context_->GetExecutor();
+    }
+    bool IsOpen() const noexcept
+    {
+        return state_ && state_->established && !state_->closed;
+    }
     void Cancel() noexcept
     {
         if (state_)
@@ -63,28 +69,28 @@ class connection
     // only terminal notification uses the context's completion queue.
     template <class F>
     [[nodiscard]]
-    ErrorCode StartReceive(F&& handler, receive_options options = {}) noexcept
+    ErrorCode StartReceive(F&& handler, ReceiveOptions options = {}) noexcept
     {
-        using stored = std::decay_t<F>;
-        static_assert(std::is_nothrow_invocable_r_v<ErrorCode, stored&, ErrorCode, message_view>,
+        using Stored = std::decay_t<F>;
+        static_assert(std::is_nothrow_invocable_r_v<ErrorCode, Stored&, ErrorCode, MessageView>,
                       "stream handler must return ErrorCode and be noexcept");
-        static_assert(std::is_nothrow_constructible_v<stored, F&&>, "handler storage must be noexcept");
+        static_assert(std::is_nothrow_constructible_v<Stored, F&&>, "handler storage must be noexcept");
         if (!ValidHandler(handler))
             return ErrorCode::kInvalidArgument;
         const auto ec = ReadyForReceive();
         if (ec != ErrorCode::kOk)
             return ec;
-        struct subscription : detail::stream_operation
+        struct Subscription : detail::StreamOperation
         {
-            stored handler;
-            subscription(detail::connection_state& state, uint32_t limit, F&& f) noexcept
-                : detail::stream_operation(state, limit), handler(std::forward<F>(f))
+            Stored handler;
+            Subscription(detail::ConnectionState& state, uint32_t limit, F&& f) noexcept
+                : detail::StreamOperation(state, limit), handler(std::forward<F>(f))
             {
-                deliver = [](detail::stream_operation* p, message_view message) noexcept {
-                    return static_cast<subscription*>(p)->handler(ErrorCode::kOk, message);
+                deliver = [](detail::StreamOperation* p, MessageView message) noexcept {
+                    return static_cast<Subscription*>(p)->handler(ErrorCode::kOk, message);
                 };
-                invoke = [](detail::async_operation* p) noexcept {
-                    auto* op          = static_cast<subscription*>(p);
+                invoke = [](detail::AsyncOperation* p) noexcept {
+                    auto* op          = static_cast<Subscription*>(p);
                     const auto result = op->handler(op->result, {});
                     if (result != ErrorCode::kOk)
                         op->state->Close(result);
@@ -92,7 +98,7 @@ class connection
             }
         };
         auto* op =
-            context_->MakeOperation<subscription>(*state_, options.max_messages_per_turn, std::forward<F>(handler));
+            context_->MakeOperation<Subscription>(*state_, options.max_messages_per_turn, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->CommitPrevious();
@@ -103,25 +109,25 @@ class connection
     }
     template <class T, class F>
     [[nodiscard]]
-    ErrorCode StartReceive(T& output, F&& handler, receive_options options = {}) noexcept
+    ErrorCode StartReceive(T& output, F&& handler, ReceiveOptions options = {}) noexcept
     {
-        return StartReceive(pod_message_codec<T>{}, output, std::forward<F>(handler), options);
+        return StartReceive(PodMessageCodec<T>{}, output, std::forward<F>(handler), options);
     }
     template <class Codec, class T, class F>
     [[nodiscard]]
-    ErrorCode StartReceive(Codec codec, T& output, F&& handler, receive_options options = {}) noexcept
+    ErrorCode StartReceive(Codec codec, T& output, F&& handler, ReceiveOptions options = {}) noexcept
     {
-        using stored = std::decay_t<F>;
-        static_assert(std::is_nothrow_invocable_r_v<ErrorCode, stored&, ErrorCode, const T&>,
+        using Stored = std::decay_t<F>;
+        static_assert(std::is_nothrow_invocable_r_v<ErrorCode, Stored&, ErrorCode, const T&>,
                       "typed stream handler must return ErrorCode and be noexcept");
-        static_assert(std::is_nothrow_constructible_v<stored, F&&> && std::is_nothrow_move_constructible_v<Codec>,
+        static_assert(std::is_nothrow_constructible_v<Stored, F&&> && std::is_nothrow_move_constructible_v<Codec>,
                       "handler and codec storage must be noexcept");
-        static_assert(noexcept(codec.Decode(const_buffer{}, output)), "codec decode must be noexcept");
+        static_assert(noexcept(codec.Decode(ConstBuffer{}, output)), "codec decode must be noexcept");
         if (!ValidHandler(handler))
             return ErrorCode::kInvalidArgument;
         return StartReceive(
             [codec = std::move(codec), &output, handler = std::forward<F>(handler)](
-                ErrorCode ec, message_view message) mutable noexcept -> ErrorCode {
+                ErrorCode ec, MessageView message) mutable noexcept -> ErrorCode {
                 if (ec == ErrorCode::kOk)
                 {
                     const auto decoded = codec.Decode(message.bytes, output);
@@ -153,12 +159,18 @@ class connection
         state_->stream_paused = false;
         return ErrorCode::kOk;
     }
-    uint64_t ReadableBytes() const noexcept { return IsOpen() ? state_->channel.Readable() : 0; }
-    uint64_t WritableBytes() const noexcept { return IsOpen() ? state_->channel.WritableBytes() : 0; }
+    uint64_t ReadableBytes() const noexcept
+    {
+        return IsOpen() ? state_->channel.Readable() : 0;
+    }
+    uint64_t WritableBytes() const noexcept
+    {
+        return IsOpen() ? state_->channel.WritableBytes() : 0;
+    }
 
     template <class F>
     [[nodiscard]]
-    ErrorCode AsyncConnect(const endpoint& remote, F&& handler, connection_options options = {}) noexcept
+    ErrorCode AsyncConnect(const Endpoint& remote, F&& handler, ConnectionOptions options = {}) noexcept
     {
         CheckHandler<F, ErrorCode>();
         if (!ValidHandler(handler))
@@ -168,20 +180,20 @@ class connection
         auto ec = PrepareState();
         if (ec != ErrorCode::kOk)
             return ec;
-        using stored = std::decay_t<F>;
-        struct operation : detail::connect_operation
+        using Stored = std::decay_t<F>;
+        struct Operation : detail::ConnectOperation
         {
-            stored handler;
-            operation(detail::connection_state& state, F&& f) noexcept
-                : detail::connect_operation(state), handler(std::forward<F>(f))
+            Stored handler;
+            Operation(detail::ConnectionState& state, F&& f) noexcept
+                : detail::ConnectOperation(state), handler(std::forward<F>(f))
             {
-                invoke = [](detail::async_operation* p) noexcept {
-                    auto* op = static_cast<operation*>(p);
+                invoke = [](detail::AsyncOperation* p) noexcept {
+                    auto* op = static_cast<Operation*>(p);
                     op->handler(op->result);
                 };
             }
         };
-        auto* op = context_->MakeOperation<operation>(*state_, std::forward<F>(handler));
+        auto* op = context_->MakeOperation<Operation>(*state_, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->connecting = op;
@@ -210,27 +222,27 @@ class connection
     [[nodiscard]]
     ErrorCode AsyncReceiveMessage(F&& handler) noexcept
     {
-        CheckHandler<F, ErrorCode, message_view>();
+        CheckHandler<F, ErrorCode, MessageView>();
         if (!ValidHandler(handler))
             return ErrorCode::kInvalidArgument;
         const auto ec = ReadyForReceive();
         if (ec != ErrorCode::kOk)
             return ec;
-        using stored = std::decay_t<F>;
-        struct operation : detail::read_operation
+        using Stored = std::decay_t<F>;
+        struct Operation : detail::ReadOperation
         {
-            stored handler;
-            operation(detail::connection_state& state, F&& f) noexcept
-                : detail::read_operation(state), handler(std::forward<F>(f))
+            Stored handler;
+            Operation(detail::ConnectionState& state, F&& f) noexcept
+                : detail::ReadOperation(state), handler(std::forward<F>(f))
             {
-                invoke = [](detail::async_operation* p) noexcept {
-                    auto* op = static_cast<operation*>(p);
+                invoke = [](detail::AsyncOperation* p) noexcept {
+                    auto* op = static_cast<Operation*>(p);
                     op->state->ReleaseRead(op);
-                    op->handler(op->result, op->result == ErrorCode::kOk ? op->view : message_view{});
+                    op->handler(op->result, op->result == ErrorCode::kOk ? op->view : MessageView{});
                 };
             }
         };
-        auto* op = context_->MakeOperation<operation>(*state_, std::forward<F>(handler));
+        auto* op = context_->MakeOperation<Operation>(*state_, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->CommitPrevious();
@@ -244,7 +256,7 @@ class connection
     [[nodiscard]]
     ErrorCode AsyncReceiveMessage(T& output, F&& handler) noexcept
     {
-        return AsyncReceiveMessage(pod_message_codec<T>{}, output, std::forward<F>(handler));
+        return AsyncReceiveMessage(PodMessageCodec<T>{}, output, std::forward<F>(handler));
     }
 
     template <class Codec, class T, class F>
@@ -255,9 +267,9 @@ class connection
         if (!ValidHandler(handler))
             return ErrorCode::kInvalidArgument;
         static_assert(std::is_nothrow_move_constructible_v<Codec>, "codec storage must be noexcept");
-        static_assert(noexcept(codec.Decode(const_buffer{}, output)), "codec decode must be noexcept");
+        static_assert(noexcept(codec.Decode(ConstBuffer{}, output)), "codec decode must be noexcept");
         return AsyncReceiveMessage([codec = std::move(codec), &output, handler = std::forward<F>(handler)](
-                                         ErrorCode ec, message_view view) mutable noexcept {
+                                       ErrorCode ec, MessageView view) mutable noexcept {
             if (ec == ErrorCode::kOk)
                 ec = codec.Decode(view.bytes, output);
             handler(ec);
@@ -266,13 +278,13 @@ class connection
 
     template <class F>
     [[nodiscard]]
-    ErrorCode AsyncReceive(mutable_buffer output, F&& handler) noexcept
+    ErrorCode AsyncReceive(MutableBuffer output, F&& handler) noexcept
     {
         CheckHandler<F, ErrorCode, std::size_t>();
         if (!ValidHandler(handler) || (!output.data && output.size))
             return ErrorCode::kInvalidArgument;
         return AsyncReceiveMessage(
-            [output, handler = std::forward<F>(handler)](ErrorCode ec, message_view view) mutable noexcept {
+            [output, handler = std::forward<F>(handler)](ErrorCode ec, MessageView view) mutable noexcept {
                 std::size_t size = 0;
                 if (ec == ErrorCode::kOk)
                 {
@@ -291,19 +303,19 @@ class connection
 
     template <class F>
     [[nodiscard]]
-    ErrorCode AsyncSend(const_buffer input, F&& handler) noexcept
+    ErrorCode AsyncSend(ConstBuffer input, F&& handler) noexcept
     {
         if (!input.data && input.size)
             return ErrorCode::kInvalidArgument;
         // The descriptor is copied; the underlying bytes are borrowed until completion.
-        return StartSend(raw_message_codec{}, input, std::forward<F>(handler));
+        return StartSend(RawMessageCodec{}, input, std::forward<F>(handler));
     }
 
     template <class T, class F>
     [[nodiscard]]
     ErrorCode AsyncSendMessage(const T& input, F&& handler) noexcept
     {
-        return AsyncSendMessage(pod_message_codec<T>{}, input, std::forward<F>(handler));
+        return AsyncSendMessage(PodMessageCodec<T>{}, input, std::forward<F>(handler));
     }
 
     template <class Codec, class T, class F>
@@ -320,14 +332,15 @@ class connection
     [[nodiscard]]
     ErrorCode TrySendMessage(const T& input) noexcept
     {
-        return TrySendMessage(pod_message_codec<T>{}, input);
+        return TrySendMessage(PodMessageCodec<T>{}, input);
     }
     template <class Codec, class T>
     [[nodiscard]]
     ErrorCode TrySendMessage(Codec codec, const T& input) noexcept
     {
         std::size_t committed = 0;
-        return TrySendMessagesImpl<T>(codec, 1, [&input](std::size_t) noexcept { return &input; }, committed);
+        return TrySendMessagesImpl<T>(
+            codec, 1, [&input](std::size_t) noexcept { return &input; }, committed);
     }
     // Synchronous, owner-thread batch send. Inputs are borrowed only for this
     // call; codecs must not reenter connection/context management. The complete
@@ -339,7 +352,7 @@ class connection
     [[nodiscard]]
     ErrorCode TrySendMessages(const T* messages, std::size_t count, std::size_t& committed) noexcept
     {
-        return TrySendMessages(pod_message_codec<T>{}, messages, count, committed);
+        return TrySendMessages(PodMessageCodec<T>{}, messages, count, committed);
     }
     template <class Codec, class T, std::enable_if_t<!std::is_pointer_v<T>, int> = 0>
     [[nodiscard]]
@@ -357,7 +370,7 @@ class connection
     [[nodiscard]]
     ErrorCode TrySendMessages(T* const* messages, std::size_t count, std::size_t& committed) noexcept
     {
-        return TrySendMessages(pod_message_codec<std::remove_const_t<T>>{}, messages, count, committed);
+        return TrySendMessages(PodMessageCodec<std::remove_const_t<T>>{}, messages, count, committed);
     }
     template <class Codec, class T>
     [[nodiscard]]
@@ -370,11 +383,11 @@ class connection
             codec, count, [messages](std::size_t i) noexcept { return messages[i]; }, committed);
     }
     [[nodiscard]]
-    ErrorCode TrySend(const_buffer input) noexcept
+    ErrorCode TrySend(ConstBuffer input) noexcept
     {
         if (!input.data && input.size)
             return ErrorCode::kInvalidArgument;
-        return TrySendMessage(raw_message_codec{}, input);
+        return TrySendMessage(RawMessageCodec{}, input);
     }
 
  private:
@@ -382,7 +395,7 @@ class connection
     ErrorCode TrySendMessagesImpl(Codec& codec, std::size_t count, Getter get, std::size_t& committed) noexcept
     {
         static_assert(noexcept(codec.EncodedSize(std::declval<const T&>()))&& noexcept(
-                          codec.Encode(std::declval<const T&>(), mutable_buffer{})),
+                          codec.Encode(std::declval<const T&>(), MutableBuffer{})),
                       "codec operations must be noexcept");
         if (!count)
             return ErrorCode::kOk;
@@ -420,7 +433,7 @@ class connection
             state_->ReleaseOwner();
             state_ = nullptr;
         }
-        state_ = new (std::nothrow) detail::connection_state(*context_);
+        state_ = new (std::nothrow) detail::ConnectionState(*context_);
         return state_ ? ErrorCode::kOk : ErrorCode::kNoMemory;
     }
     ErrorCode ReadyForReceive() const noexcept
@@ -438,7 +451,7 @@ class connection
             return ErrorCode::kInvalidArgument;
         static_assert(std::is_nothrow_move_constructible_v<Codec>, "codec storage must be noexcept");
         static_assert(noexcept(codec.EncodedSize(input)), "codec size must be noexcept");
-        static_assert(noexcept(codec.Encode(input, mutable_buffer{})), "codec encode must be noexcept");
+        static_assert(noexcept(codec.Encode(input, MutableBuffer{})), "codec encode must be noexcept");
         if (!IsOpen())
             return state_ && state_->closed ? state_->terminal : ErrorCode::kNotInitialized;
         if (state_->writing)
@@ -446,43 +459,43 @@ class connection
         const auto length = codec.EncodedSize(input);
         if (length > DefaultRingChannel::kMaxWriteSize - sizeof(MsgHeader))
             return ErrorCode::kInvalidArgument;
-        using stored = std::decay_t<F>;
+        using Stored = std::decay_t<F>;
         // Buffer descriptors are values; typed messages remain caller-owned.
-        using input_storage = std::conditional_t<std::is_same_v<T, const_buffer>, const_buffer, const T*>;
-        struct operation : detail::write_operation
+        using InputStorage = std::conditional_t<std::is_same_v<T, ConstBuffer>, ConstBuffer, const T*>;
+        struct Operation : detail::WriteOperation
         {
             Codec codec;
-            input_storage input;
-            stored handler;
-            operation(detail::connection_state& s, std::size_t length, Codec c, const T& value, F&& f) noexcept
-                : detail::write_operation(s, length),
+            InputStorage input;
+            Stored handler;
+            Operation(detail::ConnectionState& s, std::size_t length, Codec c, const T& value, F&& f) noexcept
+                : detail::WriteOperation(s, length),
                   codec(std::move(c)),
                   input(Store(value)),
                   handler(std::forward<F>(f))
             {
-                encode = [](detail::write_operation* p, mutable_buffer out) noexcept {
-                    auto* op = static_cast<operation*>(p);
-                    if constexpr (std::is_same_v<T, const_buffer>)
+                encode = [](detail::WriteOperation* p, MutableBuffer out) noexcept {
+                    auto* op = static_cast<Operation*>(p);
+                    if constexpr (std::is_same_v<T, ConstBuffer>)
                         return op->codec.Encode(op->input, out);
                     else
                         return op->codec.Encode(*op->input, out);
                 };
-                invoke = [](detail::async_operation* p) noexcept {
-                    auto* op = static_cast<operation*>(p);
+                invoke = [](detail::AsyncOperation* p) noexcept {
+                    auto* op = static_cast<Operation*>(p);
                     op->state->ReleaseWrite(op);
                     op->handler(op->result, op->result == ErrorCode::kOk ? op->size : 0);
                 };
             }
-            static input_storage Store(const T& value) noexcept
+            static InputStorage Store(const T& value) noexcept
             {
-                if constexpr (std::is_same_v<T, const_buffer>)
+                if constexpr (std::is_same_v<T, ConstBuffer>)
                     return value;
                 else
                     return &value;
             }
         };
         auto* op =
-            context_->MakeOperation<operation>(*state_, length, std::move(codec), input, std::forward<F>(handler));
+            context_->MakeOperation<Operation>(*state_, length, std::move(codec), input, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->writing = op;
@@ -490,8 +503,8 @@ class connection
         state_->Progress();
         return ErrorCode::kOk;
     }
-    io_context* context_;
-    detail::connection_state* state_ = nullptr;
+    IoContext* context_;
+    detail::ConnectionState* state_ = nullptr;
 };
 }  // namespace shm
 #endif

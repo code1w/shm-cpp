@@ -519,7 +519,7 @@ void RunReceiverPoison(int socket_fd)
     // 事件通知与数据到达不严格同步：发送方每条 Send 各写一次 eventfd，
     // 单次 DrainNotify 可能只清掉前一条，残留计数会让后续 poll 提前唤醒
     // （彼时数据尚未写入环，TryRecv 返回 -1）。统一采用"先试读，
-    // -1 再 poll 等待"的次序（与 shm::connection 的接收路径一致），
+    // -1 再 poll 等待"的次序（与 shm::Connection 的接收路径一致），
     // 只有超时才是失败
     auto recv_wait = [&](const char* what) -> int {
         for (;;)

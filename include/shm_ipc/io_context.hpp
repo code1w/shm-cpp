@@ -10,48 +10,52 @@
 #include "detail/reactor.hpp"
 
 namespace shm {
-class io_context;
-class executor;
-class executor_work_guard;
-class connection;
-class acceptor;
-class steady_timer;
+class IoContext;
+class Executor;
+class ExecutorWorkGuard;
+class Connection;
+class Acceptor;
+class SteadyTimer;
 namespace detail {
-struct connection_state;
-struct async_operation
+struct ConnectionState;
+struct AsyncOperation
 {
-    bool external                                           = false;
-    async_operation* next                                   = nullptr;
-    ErrorCode result                                        = ErrorCode::kOk;
-    void (*invoke)(async_operation*) noexcept               = nullptr;
-    void (*destroy)(io_context&, async_operation*) noexcept = nullptr;
+    bool external                                         = false;
+    AsyncOperation* next                                  = nullptr;
+    ErrorCode result                                      = ErrorCode::kOk;
+    void (*invoke)(AsyncOperation*) noexcept              = nullptr;
+    void (*destroy)(IoContext&, AsyncOperation*) noexcept = nullptr;
 };
 
-class spin_guard
+class SpinGuard
 {
  public:
-    explicit spin_guard(std::atomic_flag& flag) noexcept : flag_(flag)
+    explicit SpinGuard(std::atomic_flag& flag) noexcept : flag_(flag)
     {
         while (flag_.test_and_set(std::memory_order_acquire))
         {
         }
     }
-    ~spin_guard() { flag_.clear(std::memory_order_release); }
+    ~SpinGuard()
+    {
+        flag_.clear(std::memory_order_release);
+    }
 
  private:
     std::atomic_flag& flag_;
 };
 }  // namespace detail
 
-// One run thread; post and stop may be called by other threads. The context
-// must outlive its I/O objects, executors, operations and concurrent callers.
-class io_context
+class IoContext
 {
  public:
-    io_context() noexcept { initialization_ = CreateEventfd(&wake_fd_); }
-    io_context(const io_context&)            = delete;
-    io_context& operator=(const io_context&) = delete;
-    ~io_context()
+    IoContext() noexcept
+    {
+        initialization_ = CreateEventfd(&wake_fd_);
+    }
+    IoContext(const IoContext&)            = delete;
+    IoContext& operator=(const IoContext&) = delete;
+    ~IoContext()
     {
         while (local_head_)
         {
@@ -67,9 +71,16 @@ class io_context
         }
     }
 
-    executor GetExecutor() noexcept;
-    ErrorCode Status() const noexcept { return initialization_; }
-    bool Stopped() const noexcept { return stopped_.load(std::memory_order_acquire); }
+    Executor GetExecutor() noexcept;
+    ErrorCode Status() const noexcept
+    {
+        return initialization_;
+    }
+
+    bool Stopped() const noexcept
+    {
+        return stopped_.load(std::memory_order_acquire);
+    }
 
     [[nodiscard]]
     ErrorCode SetBusyPolling(bool enabled, uint32_t control_interval = 256) noexcept
@@ -80,7 +91,11 @@ class io_context
         control_interval_ = control_interval;
         return ErrorCode::kOk;
     }
-    bool BusyPolling() const noexcept { return busy_; }
+
+    bool BusyPolling() const noexcept
+    {
+        return busy_;
+    }
 
     [[nodiscard]]
     ErrorCode Stop() noexcept
@@ -88,6 +103,7 @@ class io_context
         stopped_.store(true, std::memory_order_release);
         return Signal();
     }
+
     [[nodiscard]]
     ErrorCode Restart() noexcept
     {
@@ -103,17 +119,20 @@ class io_context
         bool expected = false;
         if (!running_.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
             return ErrorCode::kInvalidArgument;
-        struct guard
+        struct Guard
         {
             std::atomic<bool>& flag;
-            ~guard() { flag.store(false, std::memory_order_release); }
+            ~Guard()
+            {
+                flag.store(false, std::memory_order_release);
+            }
         } active{running_};
         std::size_t count = 0;
-        struct result_guard
+        struct ResultGuard
         {
             std::size_t* out;
             std::size_t& value;
-            ~result_guard()
+            ~ResultGuard()
             {
                 if (out)
                     *out = value;
@@ -125,9 +144,6 @@ class io_context
         while (!Stopped())
         {
             CollectPosted();
-            // Include continuations queued by handlers, avoiding a reactor
-            // syscall between every buffered message. The budget still bounds
-            // re-posting chains and gives timers/control I/O a fair turn.
             std::size_t dispatched = 0;
             while (dispatched < 256 && !Stopped())
             {
@@ -159,7 +175,6 @@ class io_context
             if (busy_ && !dispatched && retry != detail::probe_status::ready && ++spins < control_interval_)
                 continue;
             spins = 0;
-            // Probes may change fd interests or unregister watches.
             ec = reactor_.Snapshot(wake_fd_.Get());
             if (ec != ErrorCode::kOk)
                 return ec;
@@ -180,32 +195,32 @@ class io_context
     [[nodiscard]]
     ErrorCode Post(F&& function) noexcept
     {
-        using stored = std::decay_t<F>;
-        static_assert(std::is_nothrow_invocable_r_v<void, stored&>, "posted handler must be noexcept");
-        static_assert(std::is_nothrow_constructible_v<stored, F&&>, "handler storage must be noexcept");
-        if constexpr (std::is_pointer_v<stored>)
+        using Stored = std::decay_t<F>;
+        static_assert(std::is_nothrow_invocable_r_v<void, Stored&>, "posted handler must be noexcept");
+        static_assert(std::is_nothrow_constructible_v<Stored, F&&>, "handler storage must be noexcept");
+        if constexpr (std::is_pointer_v<Stored>)
             if (!function)
                 return ErrorCode::kInvalidArgument;
         if (initialization_ != ErrorCode::kOk)
             return initialization_;
-        struct operation : detail::async_operation
+        struct Operation : detail::AsyncOperation
         {
-            stored function;
-            explicit operation(F&& f) noexcept : function(std::forward<F>(f))
+            Stored function;
+            explicit Operation(F&& f) noexcept : function(std::forward<F>(f))
             {
-                invoke = [](detail::async_operation* p) noexcept { static_cast<operation*>(p)->function(); };
+                invoke = [](detail::AsyncOperation* p) noexcept { static_cast<Operation*>(p)->function(); };
             }
         };
         // Cross-thread posts have separate storage; they never touch the
         // owner-thread operation pool or its completion queue.
-        auto* op = new (std::nothrow) operation(std::forward<F>(function));
+        auto* op = new (std::nothrow) Operation(std::forward<F>(function));
         if (!op)
             return ErrorCode::kNoMemory;
         op->external = true;
-        op->destroy  = [](io_context&, detail::async_operation* p) noexcept { delete static_cast<operation*>(p); };
+        op->destroy  = [](IoContext&, detail::AsyncOperation* p) noexcept { delete static_cast<Operation*>(p); };
         ErrorCode ec;
         {
-            detail::spin_guard lock(lock_);
+            detail::SpinGuard lock(lock_);
             // Signal before publication while holding the queue lock. The run
             // thread cannot consume the signal without also seeing this node.
             ec = Signal();
@@ -221,11 +236,11 @@ class io_context
     }
 
  private:
-    friend class connection;
-    friend class acceptor;
-    friend class steady_timer;
-    friend class executor_work_guard;
-    friend struct detail::connection_state;
+    friend class Connection;
+    friend class Acceptor;
+    friend class SteadyTimer;
+    friend class ExecutorWorkGuard;
+    friend struct detail::ConnectionState;
     // Internal operation and reactor services. These do not invoke handlers.
     template <class T, class... Args>
     T* MakeOperation(Args&&... args) noexcept
@@ -234,11 +249,14 @@ class io_context
         static_assert(std::is_nothrow_destructible_v<T>, "operation destruction must be noexcept");
         auto* op = new (std::nothrow) T(std::forward<Args>(args)...);
         if (op)
-            op->destroy = [](io_context&, detail::async_operation* p) noexcept { delete static_cast<T*>(p); };
+            op->destroy = [](IoContext&, detail::AsyncOperation* p) noexcept { delete static_cast<T*>(p); };
         return op;
     }
-    void BeginOperation() noexcept { ++owner_work_; }
-    void Complete(detail::async_operation* op, ErrorCode ec) noexcept
+    void BeginOperation() noexcept
+    {
+        ++owner_work_;
+    }
+    void Complete(detail::AsyncOperation* op, ErrorCode ec) noexcept
     {
         op->result = ec;
         op->next   = nullptr;
@@ -249,14 +267,17 @@ class io_context
         local_tail_ = op;
     }
     [[nodiscard]]
-    ErrorCode Watch(detail::reactor_watch& w) noexcept
+    ErrorCode Watch(detail::ReactorWatch& w) noexcept
     {
         return initialization_ == ErrorCode::kOk ? reactor_.Attach(w) : initialization_;
     }
-    void Unwatch(detail::reactor_watch& w) noexcept { reactor_.Detach(w); }
+    void Unwatch(detail::ReactorWatch& w) noexcept
+    {
+        reactor_.Detach(w);
+    }
 
  private:
-    void AppendUnlocked(detail::async_operation* op) noexcept
+    void AppendUnlocked(detail::AsyncOperation* op) noexcept
     {
         op->next = nullptr;
         if (ready_tail_)
@@ -265,7 +286,7 @@ class io_context
             ready_head_ = op;
         ready_tail_ = op;
     }
-    detail::async_operation* Pop() noexcept
+    detail::AsyncOperation* Pop() noexcept
     {
         auto* op = local_head_;
         if (op)
@@ -278,7 +299,7 @@ class io_context
     }
     void CollectPosted() noexcept
     {
-        detail::spin_guard lock(lock_);
+        detail::SpinGuard lock(lock_);
         if (!ready_head_)
             return;
         if (local_tail_)
@@ -292,7 +313,7 @@ class io_context
     {
         if (local_head_)
             return true;
-        detail::spin_guard lock(lock_);
+        detail::SpinGuard lock(lock_);
         return ready_head_ != nullptr;
     }
     [[nodiscard]]
@@ -321,24 +342,27 @@ class io_context
     }
     UniqueFd wake_fd_;
     ErrorCode initialization_ = ErrorCode::kOk;
-    detail::reactor reactor_;
+    detail::Reactor reactor_;
     std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
     std::atomic<bool> running_{false}, stopped_{false};
     std::atomic<std::size_t> work_{0};
-    std::size_t owner_work_              = 0;
-    detail::async_operation* ready_head_ = nullptr;
-    detail::async_operation* ready_tail_ = nullptr;
-    detail::async_operation* local_head_ = nullptr;
-    detail::async_operation* local_tail_ = nullptr;
-    bool busy_                           = false;
-    uint32_t control_interval_           = 256;
+    std::size_t owner_work_             = 0;
+    detail::AsyncOperation* ready_head_ = nullptr;
+    detail::AsyncOperation* ready_tail_ = nullptr;
+    detail::AsyncOperation* local_head_ = nullptr;
+    detail::AsyncOperation* local_tail_ = nullptr;
+    bool busy_                          = false;
+    uint32_t control_interval_          = 256;
 };
 
-class executor
+class Executor
 {
  public:
-    explicit executor(io_context& context) noexcept : context_(&context) {}
-    io_context& Context() const noexcept { return *context_; }
+    explicit Executor(IoContext& context) noexcept : context_(&context) {}
+    IoContext& Context() const noexcept
+    {
+        return *context_;
+    }
     template <class F>
     [[nodiscard]]
     ErrorCode Post(F&& f) const noexcept
@@ -347,19 +371,19 @@ class executor
     }
 
  private:
-    io_context* context_;
+    IoContext* context_;
 };
-class executor_work_guard
+class ExecutorWorkGuard
 {
  public:
-    explicit executor_work_guard(executor executor) noexcept : context_(&executor.Context())
+    explicit ExecutorWorkGuard(Executor executor) noexcept : context_(&executor.Context())
     {
         context_->work_.fetch_add(1, std::memory_order_release);
     }
-    executor_work_guard(const executor_work_guard&)            = delete;
-    executor_work_guard& operator=(const executor_work_guard&) = delete;
-    executor_work_guard(executor_work_guard&& other) noexcept : context_(std::exchange(other.context_, nullptr)) {}
-    ~executor_work_guard()
+    ExecutorWorkGuard(const ExecutorWorkGuard&)            = delete;
+    ExecutorWorkGuard& operator=(const ExecutorWorkGuard&) = delete;
+    ExecutorWorkGuard(ExecutorWorkGuard&& other) noexcept : context_(std::exchange(other.context_, nullptr)) {}
+    ~ExecutorWorkGuard()
     {
         const auto ec = Reset();
         (void)ec;
@@ -375,13 +399,19 @@ class executor_work_guard
     }
 
  private:
-    io_context* context_;
+    IoContext* context_;
 };
-inline executor_work_guard MakeWorkGuard(executor executor) noexcept { return executor_work_guard(executor); }
-inline executor io_context::GetExecutor() noexcept { return executor(*this); }
+inline ExecutorWorkGuard MakeWorkGuard(Executor executor) noexcept
+{
+    return ExecutorWorkGuard(executor);
+}
+inline Executor IoContext::GetExecutor() noexcept
+{
+    return Executor(*this);
+}
 template <class F>
 [[nodiscard]]
-ErrorCode Post(executor executor, F&& f) noexcept
+ErrorCode Post(Executor executor, F&& f) noexcept
 {
     return executor.Post(std::forward<F>(f));
 }

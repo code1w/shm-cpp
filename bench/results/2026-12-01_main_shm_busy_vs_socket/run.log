@@ -1,7 +1,0 @@
-[16:37:38] phase 1: random batch (shm-busy, socket)
-measurement EXIT=0
-[16:58:44] phase 2: serial batch1
-serial EXIT=0
-[17:09:17] phase 3: cpu cost
-cpu_cost EXIT=0
-[17:10:27] done

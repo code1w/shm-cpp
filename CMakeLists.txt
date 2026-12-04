@@ -17,7 +17,7 @@ endif()
 
 add_library(shm_ipc INTERFACE)
 target_include_directories(shm_ipc INTERFACE include/)
-# io_context 内部持有握手/accept 线程（std::thread/mutex），接口依赖须传递给使用方
+# IoContext 内部持有握手/accept 线程（std::thread/mutex），接口依赖须传递给使用方
 find_package(Threads REQUIRED)
 target_link_libraries(shm_ipc INTERFACE Threads::Threads)
 
@@ -88,7 +88,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(test_random_batch PRIVATE -fno-exceptions)
 endif()
 
-# --- Asio 风格接口（io_context / acceptor / connection / steady_timer） ---
+# --- Asio 风格接口（IoContext / Acceptor / Connection / SteadyTimer） ---
 # Native completion-based API, intentionally built without exception support.
 add_executable(test_async_context test/test_async_context.cpp)
 add_executable(test_async_connection test/test_async_connection.cpp)

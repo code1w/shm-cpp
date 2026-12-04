@@ -6,11 +6,11 @@
 #include "random_batch.hpp"
 #include "controlled_message.hpp"
 
-using bench_context = shm::io_context;
-using bench_connection = shm::connection;
-using bench_timer = shm::steady_timer;
-using bench_endpoint = shm::endpoint;
-using E = shm::ErrorCode;
+using bench_context    = shm::IoContext;
+using bench_connection = shm::Connection;
+using bench_timer      = shm::SteadyTimer;
+using bench_endpoint   = shm::Endpoint;
+using E                = shm::ErrorCode;
 static uint64_t now() noexcept
 {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -160,36 +160,37 @@ struct benchmark
     }
     void receive() noexcept
     {
-        const auto ec = peer.StartReceive(BenchmarkCodec{}, incoming, [this](E result, const BenchmarkMessage& message) noexcept -> E {
-            const auto arrival = now();
-            if (failed || (completed && result == E::kCancelled))
-                return E::kOk;
-            if (result != E::kOk)
-            {
-                fail(result);
-                return E::kOk;
-            }
-            if (get_sequence(message) != received)
-            {
-                fail(E::kProtocol);
-                return E::kProtocol;
-            }
-            if (sample(received) && !matching_payload(message, outgoing))
-            {
-                fail(E::kProtocol);
-                return E::kProtocol;
-            }
-            if (measuring)
-            {
-                ++measured;
-                if (sample(received))
-                    latency.add(arrival - timestamps[received % timestamps.size()]);
-            }
-            ++received;
-            if (received == target)
-                finish_batch();
-            return E::kOk;
-        });
+        const auto ec = peer.StartReceive(BenchmarkCodec{}, incoming,
+                                          [this](E result, const BenchmarkMessage& message) noexcept -> E {
+                                              const auto arrival = now();
+                                              if (failed || (completed && result == E::kCancelled))
+                                                  return E::kOk;
+                                              if (result != E::kOk)
+                                              {
+                                                  fail(result);
+                                                  return E::kOk;
+                                              }
+                                              if (get_sequence(message) != received)
+                                              {
+                                                  fail(E::kProtocol);
+                                                  return E::kProtocol;
+                                              }
+                                              if (sample(received) && !matching_payload(message, outgoing))
+                                              {
+                                                  fail(E::kProtocol);
+                                                  return E::kProtocol;
+                                              }
+                                              if (measuring)
+                                              {
+                                                  ++measured;
+                                                  if (sample(received))
+                                                      latency.add(arrival - timestamps[received % timestamps.size()]);
+                                              }
+                                              ++received;
+                                              if (received == target)
+                                                  finish_batch();
+                                              return E::kOk;
+                                          });
         if (ec != E::kOk)
             fail(ec);
     }
@@ -226,8 +227,9 @@ int main(int argc, char** argv)
     }
     const int high       = std::atoi(argv[3]);
     const double seconds = std::atof(argv[4]);
-    const int low = argc == 7 ? std::atoi(argv[6]) : 1;
-    if (low < 1 || low > high || high < 1 || high > 256 || !std::isfinite(seconds) || seconds <= 0)
+    const int low        = argc == 7 ? std::atoi(argv[6]) : 1;
+    // 超过环容量的 batch 由背压分多次 flush；上限只用于拦截明显错误的输入
+    if (low < 1 || low > high || high < 1 || high > (1 << 20) || !std::isfinite(seconds) || seconds <= 0)
         return 2;
     bench_context context;
     if (context.SetBusyPolling(std::atoi(argv[2]) != 0) != E::kOk)

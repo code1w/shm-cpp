@@ -8,8 +8,8 @@
 #endif
 
 namespace {
-shm::io_context* signal_context = nullptr;
-volatile sig_atomic_t stopping  = 0;
+shm::IoContext* signal_context = nullptr;
+volatile sig_atomic_t stopping = 0;
 void stop(int)
 {
     stopping = 1;
@@ -23,15 +23,15 @@ void stop(int)
 
 struct session
 {
-    shm::connection peer;
-    shm::steady_timer retry;
+    shm::Connection peer;
+    shm::SteadyTimer retry;
     uint64_t generation     = 0;
     bool retry_pending      = false;
-    shm::acceptor* listener = nullptr;
+    shm::Acceptor* listener = nullptr;
 #ifdef SHM_ECHO_DECODE_REPLY
     AsyncEchoMessage decoded{};
 #endif
-    explicit session(shm::io_context& context) noexcept : peer(context), retry(context) {}
+    explicit session(shm::IoContext& context) noexcept : peer(context), retry(context) {}
     void accept() noexcept
     {
         if (stopping)
@@ -54,7 +54,7 @@ struct session
     {
         ++generation;
         const auto ec =
-            peer.StartReceive([this](shm::ErrorCode result, shm::message_view message) noexcept -> shm::ErrorCode {
+            peer.StartReceive([this](shm::ErrorCode result, shm::MessageView message) noexcept -> shm::ErrorCode {
                 if (stopping)
                     return shm::ErrorCode::kOk;
                 if (result != shm::ErrorCode::kOk)
@@ -108,11 +108,11 @@ struct session
         if (ec != shm::ErrorCode::kOk)
             failure(ec);
     }
-    shm::ErrorCode reply(shm::message_view message) noexcept
+    shm::ErrorCode reply(shm::MessageView message) noexcept
     {
 #ifdef SHM_ECHO_DECODE_REPLY
         // Reuse one POD object across callbacks instead of decoding per message.
-        const auto decoded_result = shm::pod_message_codec<AsyncEchoMessage>{}.Decode(message.bytes, decoded);
+        const auto decoded_result = shm::PodMessageCodec<AsyncEchoMessage>{}.Decode(message.bytes, decoded);
         if (decoded_result != shm::ErrorCode::kOk)
             return decoded_result;
         return peer.TrySendMessage(decoded);
@@ -133,12 +133,12 @@ struct session
 
 int main(int argc, char** argv)
 {
-    shm::io_context context;
+    shm::IoContext context;
     const auto configured = context.SetBusyPolling(argc > 2 && std::atoi(argv[2]) != 0);
     if (configured != shm::ErrorCode::kOk)
         return 2;
-    shm::acceptor listener(context);
-    const shm::endpoint local(argc > 1 ? argv[1] : "/tmp/shm-async-echo.socket");
+    shm::Acceptor listener(context);
+    const shm::Endpoint local(argc > 1 ? argv[1] : "/tmp/shm-async-echo.socket");
     auto ec = listener.Open(local);
     if (ec != shm::ErrorCode::kOk)
     {

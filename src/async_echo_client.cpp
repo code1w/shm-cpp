@@ -6,11 +6,11 @@
 namespace {
 struct client
 {
-    shm::connection peer;
+    shm::Connection peer;
     AsyncEchoMessage outgoing{}, incoming{};
     uint64_t count = 0, limit;
     bool failed = false, sending = false, reply_ready = false;
-    explicit client(shm::io_context& context, uint64_t messages) noexcept : peer(context), limit(messages) {}
+    explicit client(shm::IoContext& context, uint64_t messages) noexcept : peer(context), limit(messages) {}
     void failure(shm::ErrorCode ec) noexcept
     {
         std::fprintf(stderr, "echo: %s\n", shm::ErrorCodeName(ec));
@@ -92,15 +92,15 @@ int main(int argc, char** argv)
     const auto messages = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 10;
     if (!messages)
         return 2;
-    shm::io_context context;
+    shm::IoContext context;
     client client(context, messages);
-    const auto ec = client.peer.AsyncConnect(shm::endpoint(argc > 1 ? argv[1] : "/tmp/shm-async-echo.socket"),
-                                              [&](shm::ErrorCode result) noexcept {
-                                                  if (result == shm::ErrorCode::kOk)
-                                                      client.receive();
-                                                  else
-                                                      client.failure(result);
-                                              });
+    const auto ec = client.peer.AsyncConnect(shm::Endpoint(argc > 1 ? argv[1] : "/tmp/shm-async-echo.socket"),
+                                             [&](shm::ErrorCode result) noexcept {
+                                                 if (result == shm::ErrorCode::kOk)
+                                                     client.receive();
+                                                 else
+                                                     client.failure(result);
+                                             });
     if (ec != shm::ErrorCode::kOk)
     {
         client.failure(ec);

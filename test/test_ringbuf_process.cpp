@@ -144,8 +144,8 @@ size_t ChannelMappings() {
     std::ifstream maps("/proc/self/maps"); RB_CHECK(maps.good());
     std::string line; size_t count=0;
     while(std::getline(maps,line))
-        if(line.find("memfd:client_to_server")!=std::string::npos ||
-           line.find("memfd:server_to_client")!=std::string::npos) ++count;
+        if(line.find("memfd:cpeer")!=std::string::npos ||
+           line.find("memfd:speer")!=std::string::npos) ++count;
     return count;
 }
 size_t OpenFds() {

@@ -1,0 +1,10 @@
+date: 2026-12-03 11:01 CST
+kernel: 3.10.0-1160.el7.x86_64
+cpu: Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz
+cpus: 64 logical; server taskset -c 9 (core 9, socket 1, node 1), client taskset -c 13 (core 13, socket 1, node 1); HT siblings 41/45 idle
+governor: powersave
+compiler: gcc (GCC) 11.2.0
+build: Release, -O2 -DNDEBUG
+git: HEAD 50bbdcf8 + 未提交工作区改动（类型重命名、格式化、memfd 命名 cpeer/speer、bench_socket 绑核参数）
+binaries: bench_socket (1024B 档), bench_async_server + bench_async_echo (SHM, POD 1024B 消息，帧长 1036B（MsgHeader 8B + 编码 1028B）)
+loadavg before run: 0.36 0.26 0.28

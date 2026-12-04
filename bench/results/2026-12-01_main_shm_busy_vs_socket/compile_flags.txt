@@ -1,3 +1,0 @@
-CXX_DEFINES = 
-CXX_FLAGS = -O3 -DNDEBUG -Wall -Wextra -pedantic -std=gnu++17
-cmake -S . -B <build> -DCMAKE_BUILD_TYPE=Release; cmake --build <build> --target bench_acceptance

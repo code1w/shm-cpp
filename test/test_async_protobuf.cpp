@@ -18,18 +18,18 @@ int main()
 {
     char path[80];
     std::snprintf(path, sizeof(path), "/tmp/shm-async-protobuf-%d", getpid());
-    shm::io_context context;
-    shm::acceptor listener(context);
-    shm::connection server(context), client(context);
+    shm::IoContext context;
+    shm::Acceptor listener(context);
+    shm::Connection server(context), client(context);
     chain_bench_pb::Rpc outgoing, parsed;
     // A scalar-only message avoids introducing application-side allocating
     // storage; transport writes its real Protobuf encoding directly to the ring.
     outgoing.set_sequence(1234567);
     bool completed = false;
-    CHECK(listener.Open(shm::endpoint(path)) == E::kOk);
+    CHECK(listener.Open(shm::Endpoint(path)) == E::kOk);
     CHECK(listener.AsyncAccept(server, [&](E ec) noexcept {
         CHECK(ec == E::kOk);
-        CHECK(server.StartReceive([&](E result, shm::message_view message) noexcept -> E {
+        CHECK(server.StartReceive([&](E result, shm::MessageView message) noexcept -> E {
             if (result != E::kOk)
             {
                 CHECK(result == E::kCancelled);
@@ -40,9 +40,9 @@ int main()
             return E::kOk;
         }) == E::kOk);
     }) == E::kOk);
-    CHECK(client.AsyncConnect(shm::endpoint(path), [&](E ec) noexcept {
+    CHECK(client.AsyncConnect(shm::Endpoint(path), [&](E ec) noexcept {
         CHECK(ec == E::kOk);
-        CHECK(client.StartReceive([&](E result, shm::message_view message) noexcept -> E {
+        CHECK(client.StartReceive([&](E result, shm::MessageView message) noexcept -> E {
             if (result != E::kOk)
             {
                 CHECK(result == E::kCancelled);
@@ -55,7 +55,7 @@ int main()
             client.StopReceive();
             return E::kOk;
         }) == E::kOk);
-        CHECK(client.TrySendMessage(shm::protobuf_message_codec<chain_bench_pb::Rpc>{}, outgoing) == E::kOk);
+        CHECK(client.TrySendMessage(shm::ProtobufMessageCodec<chain_bench_pb::Rpc>{}, outgoing) == E::kOk);
     }) == E::kOk);
     CHECK(context.Run() == E::kOk && completed);
     CHECK(listener.Close() == E::kOk);
