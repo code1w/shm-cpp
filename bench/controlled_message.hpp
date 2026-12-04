@@ -37,8 +37,8 @@ inline bool matching_payload(const BenchmarkMessage& a, const BenchmarkMessage& 
            std::memcmp(a.payload().data(), b.payload().data(), a.payload().size()) == 0;
 }
 #else
-#include "../src/async_echo_message.hpp"
-using BenchmarkMessage                         = AsyncEchoMessage;
+#include "echo_message.hpp"
+using BenchmarkMessage                         = EchoMessage;
 using BenchmarkCodec                           = shm::PodMessageCodec<BenchmarkMessage>;
 inline constexpr size_t kBenchmarkEncodedBytes = 1028;
 inline constexpr size_t kBenchmarkPayloadBytes = 1016;

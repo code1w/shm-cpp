@@ -57,9 +57,7 @@ if [ "${RUN_TEST}" -eq 1 ]; then
     echo ">>> 运行测试"
     # protobuf 存在时才生成 proto 测试目标
     TESTS=(test_codec test_ringbuf_wrap test_ringbuf_boundary test_ringbuf_model test_ringbuf_process
-           test_async_context test_async_connection test_batched_receive test_batched_send test_random_batch)
-    [ -x "${BUILD_DIR}/test_async_protobuf" ] && TESTS+=(test_async_protobuf)
-    [ -x "${BUILD_DIR}/test_batched_send_protobuf" ] && TESTS+=(test_batched_send_protobuf)
+           test_reactor test_connection test_random_batch)
 
     for t in "${TESTS[@]}"; do
         echo "--- ${t} ---"
