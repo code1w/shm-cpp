@@ -3,7 +3,7 @@
 // 用法：./bench_reactor_echo PATH BUSY BATCH_MAX SECONDS SEED [BATCH_MIN]
 //   BUSY=1 时客户端持续轮询，不进入 poll 等待。
 //
-// 与被替换的 bench_async_echo 同负载、同口径：1KiB 消息、随机 batch、
+// 负载与口径：1KiB 消息、随机 batch、
 // 每条消息记录发出到收到自身回声的时间，输出同一份 JSON 字段。
 #include <shm_ipc/connection.hpp>
 #include <shm_ipc/reactor.hpp>

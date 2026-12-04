@@ -1,6 +1,6 @@
 # readiness 接口 vs Unix socket（2026-12-04）
 
-控制面已从 Asio 风格的 completion 模型改为 readiness 模型（`IoContext` 删除）。本目录是该改动后的首次完整测量：SHM 一律使用 busy 轮询（`bench_reactor_server PATH 1` + `bench_reactor_echo PATH 1 ...`），对照组为裸 `bench_socket`。负载为 1024 B 消息，服务端 `taskset -c 9`、客户端 `taskset -c 13`，每种配置 3 轮取中位数。
+控制面为 readiness 模型。本目录是该接口下的首次完整测量：SHM 一律使用 busy 轮询（`bench_reactor_server PATH 1` + `bench_reactor_echo PATH 1 ...`），对照组为裸 `bench_socket`。负载为 1024 B 消息，服务端 `taskset -c 9`、客户端 `taskset -c 13`，每种配置 3 轮取中位数。
 
 ## 与 Unix socket 对比（1024 B 串行 ping-pong）
 
@@ -14,7 +14,7 @@
 
 ## 与删除前的异步接口对比（同会话交替 3 轮）
 
-| 配置 | 旧（IoContext） | 新（readiness） | 变化 |
+| 配置 | 旧（completion 模型） | 新（readiness） | 变化 |
 |---|---:|---:|---:|
 | batch=1 RPC/s | 950,045 | 1,016,667 | **+7.0%** |
 | batch=1 P50 / P99 | 936 / 1,536 ns | 728 / 1,040 ns | −22.2% / −32.3% |

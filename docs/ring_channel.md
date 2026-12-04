@@ -1,6 +1,6 @@
 # RingChannel 技术文档
 
-当前通知后端为非阻塞 eventfd，已放弃 socketpair 通知方案。fd 通过 SCM_RIGHTS 共享，双方必须保持 O_NONBLOCK，不得修改共享阻塞属性；握手时验证类型与非阻塞属性。DrainNotify 一次读取合并计数，该计数不等于消息数量。`shm::Connection` 的接收路径对每段连续快照读取到环空或不完整消息，默认每轮最多投递 256 条后让出 `IoContext`。
+当前通知后端为非阻塞 eventfd，已放弃 socketpair 通知方案。fd 通过 SCM_RIGHTS 共享，双方必须保持 O_NONBLOCK，不得修改共享阻塞属性；握手时验证类型与非阻塞属性。DrainNotify 一次读取合并计数，该计数不等于消息数量。`shm::Connection` 的接收路径对每段连续快照读取到环空或不完整消息，一次 `TryReceiveBatch` 最多填充调用方给的数组。
 
 
 ## 1. 架构总览
@@ -9,7 +9,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│     应用层 (shm::Connection / acceptor / IoContext)    │
+│     应用层 (shm::Connection / Acceptor / Reactor)      │
 ├─────────────────────────────────────────────────────────┤
 │   编解码层 (codec.hpp / frame_reader.hpp)                 │
 │   Send / FrameReader                                        │
@@ -519,7 +519,7 @@ do {
 eventfd 的特性使其非常适合此场景：
 
 - **轻量**：仅维护一个 64 位计数器，`write` 累加，`read` 归零并返回
-- **可 poll/epoll/select**：可集成到事件循环（`IoContext` 的 Reactor 基于 poll）
+- **可 poll/epoll/select**：可集成到事件循环（`Reactor` 基于 poll）
 - **`EFD_NONBLOCK`**：非阻塞模式，无数据时 `read` 返回 `EAGAIN`
 - **`EFD_CLOEXEC`**：exec 时自动关闭，防止 fd 泄露
 
@@ -555,7 +555,7 @@ fd 表:                              fd 表:
 
 ### 6.2 FdExchange：唯一的 SCM_RIGHTS 记录收发实现
 
-`detail/fd_exchange.hpp` 是握手记录的唯一实现，同步握手（`RingChannel::CreateRingChannel`）和增量握手（Asio 风格 `ConnectionState::ProgressHandshake`）共用同一条线上协议和同一份解析代码：
+`detail/fd_exchange.hpp` 是握手记录的唯一实现，同步握手（`RingChannel::CreateRingChannel`）和增量握手（`Connection::ProgressHandshake`）共用同一条线上协议和同一份解析代码：
 
 ```
 一条记录 = 256 字节：[tag u32][252 字节 0]，SCM_RIGHTS 只随第 1 个字节送达
@@ -649,7 +649,7 @@ SHM_IPC_REGISTER_POD(Heartbeat, 0x48425454)  // "HBTT"
 
 宏展开后特化 `TypeTag<Heartbeat>`，同时 `static_assert` 强制要求类型满足 `std::is_trivially_copyable_v`。未注册的类型在编译期即报错。
 
-`PodMessageCodec<T>` / `ProtobufMessageCodec<T>` 是 Asio 风格 `Connection` 使用的 codec：`StartReceive(output, handler)` 解码到调用方持有的 `T` 对象（跨回调复用，无逐消息堆分配），`TrySendMessage(value)` 直接把编码结果写入 ring 预留空间。帧内字节不保证满足 `alignof(T)`，codec 以 `memcpy` 取出副本，不要直接转型；Protobuf 的解析仍由应用处理借用视图并检查返回值。自定义 codec 只需提供 `EncodedSize` / `Encode` / `Decode`，且不得调用连接管理或收发方法。
+`PodMessageCodec<T>` / `ProtobufMessageCodec<T>` 是 `Connection` 使用的 codec：`TryReceive(T*)` 解码到调用方持有的 `T` 对象，`TrySend(value)` 直接把编码结果写入 ring 预留空间。帧内字节不保证满足 `alignof(T)`，codec 以 `memcpy` 取出副本，不要直接转型；Protobuf 的解析仍由应用处理借用视图并检查返回值。自定义 codec 只需提供 `EncodedSize` / `Encode` / `Decode`，且不得调用连接管理或收发方法。
 
 ### 7.3 发送接口
 
@@ -864,18 +864,14 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 
 | 文件 | 职责 |
 | --- | --- |
-| `include/shm_ipc/async.hpp` | Asio 风格公共入口：`IoContext` / `Executor` / `Acceptor` / `Connection` / `SteadyTimer` / codec |
-| `include/shm_ipc/io_context.hpp` | `IoContext` — 完成队列、executor、跨线程 `Post()`、busy 轮询；`Executor` / `ExecutorWorkGuard` |
-| `include/shm_ipc/acceptor.hpp` | `Acceptor` — Unix socket 监听，`AsyncAccept` 非阻塞并行握手 |
-| `include/shm_ipc/connection.hpp` | `Connection` — `AsyncConnect` / `StartReceive` / `TrySend[Messages]` / `AsyncSend` / `AsyncReceive` |
-| `include/shm_ipc/steady_timer.hpp` | `SteadyTimer` — timerfd 封装，`AsyncWait` 只交付 `ErrorCode` |
+| `include/shm_ipc/reactor.hpp` | `Reactor` / `Channel` — readiness 多路复用，`Wait` 只回填 revents |
+| `include/shm_ipc/acceptor.hpp` | `Acceptor` — Unix socket 监听，`TryAccept` 非阻塞握手 |
+| `include/shm_ipc/connection.hpp` | `Connection` — `Connect` / `TryReceive[Batch]` / `TrySend[Messages]` / `ReserveSend`+`CommitSend` / `Progress` |
 | `include/shm_ipc/endpoint.hpp` | `Endpoint` — Unix socket 路径校验 |
 | `include/shm_ipc/message_codec.hpp` | `PodMessageCodec<T>` / `ProtobufMessageCodec<T>` |
 | `include/shm_ipc/buffer.hpp` | `ConstBuffer` / `MutableBuffer` / `MessageView` |
-| `include/shm_ipc/detail/reactor.hpp` | poll 就绪分发，按注册身份快照查找对象 |
-| `include/shm_ipc/detail/connection_state.hpp` | 连接状态：非阻塞握手、`DrainStream` 收割、同步非阻塞发送、`kWouldBlock` 暂停/恢复 |
 | `include/shm_ipc/detail/fd_exchange.hpp` | 非阻塞的 256 字节 tagged `SCM_RIGHTS` 记录收发 |
-| `include/shm_ipc/detail/channel_access.hpp` | `ConnectionState` 访问 `RingChannel` 内部字段的桥接 |
+| `include/shm_ipc/detail/channel_access.hpp` | `Connection` 访问 `RingChannel` 内部字段的桥接 |
 | `include/shm_ipc/error.hpp` | `ErrorCode` 统一错误码、`ErrnoToErrorCode` errno 归类 |
 | `include/shm_ipc/common.hpp` | `UniqueFd`, `MmapRegion`（含 `MapMirrored`）, `CreateMemfd`, `CreateEventfd`, `detail::TakeRightsFd`/`IoDeadline`, Unix socket 辅助 |
 | `include/shm_ipc/ringbuf.hpp` | `RingBuf<Cap>` — 无锁 SPSC 字节环、`BatchWriter`、`reader_wait` 按需通知 |
@@ -883,10 +879,10 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 | `include/shm_ipc/message_header.hpp` | `MsgHeader`、`TypeTag<T>`、`SHM_IPC_REGISTER_POD` |
 | `include/shm_ipc/codec.hpp` | `Encode`/`Decode`, `Send` |
 | `include/shm_ipc/frame_reader.hpp` | `FrameReader` — 零拷贝流式帧提取（Peek + CommitRead） |
-| `src/async_echo_server.cpp` | Asio 风格 echo 服务端（`bench_async_server` / `bench_decoded_server` 同源） |
-| `src/async_echo_client.cpp` | Asio 风格 echo 客户端 |
+| `src/reactor_echo_server.cpp` | readiness 风格 echo 服务端（`bench_reactor_server` / `bench_decoded_server` 同源） |
+| `src/reactor_echo_client.cpp` | readiness 风格 echo 客户端 |
 | `bench/bench_shm.cpp` | fork + socketpair 裸 ring 回声延迟基准 |
-| `bench/bench_async_echo.cpp` | Asio 风格 1KiB 随机 batch 基准客户端 |
+| `bench/bench_reactor_echo.cpp` | readiness 风格 1KiB 随机 batch 基准客户端 |
 
 ### 时间与错误边界
 
@@ -906,15 +902,14 @@ socket 收发超时配置。`ConnectionOptions::handshake_timeout` 以毫秒表�
 源对象的待提交长度，避免重复推进读游标；含有 FrameReader 的 codec 同样
 不可复制。调用方应在 reader 销毁前提交最后一帧。
 
-消息回调收到的 `MessageView` 只在回调期间有效；回调返回 `kWouldBlock`
-时该帧不被消费并进入暂停，等待 `ResumeReceive()`；其他非 `kOk` 返回值
-提交已消费前缀并关闭连接。回调内不能重入接收或替换当前订阅，但可以
-`TrySend`、`PauseReceive`、`StopReceive` 或 `Close()`；关闭或移动/销毁连接
-时，订阅状态引用保证当前回调内的视图有效。
+`TryReceiveBatch` 返回的 `MessageView` 指向 ring 内部，只在下一次
+`TryReceiveBatch` 之前有效；需要跨调用保存请自行拷贝。连接可移动，但内部
+的 `Channel` 是侵入式注册对象，移动会自动从 `Reactor` 注销，放入会扩容移动
+元素的容器后必须重新 `Attach`。
 
-同一 `IoContext` 不允许嵌套或并发 `Run()`。已有 `Run()` 尚未完全退出时，
-再次调用返回 `kInvalidArgument`。`Stop()` 只请求退出，运行守卫保证正常
-退出、错误码返回时都会释放，之后 `Restart()` 可再次运行。
+`Reactor::Wait` 不可重入，也不跨线程调用；需要多线程时每线程各用一个
+`Reactor`。`Wait` 不调用任何用户代码，因此等待期间不会有 channel 被注销
+或销毁。
 
 ### 路径输入
 

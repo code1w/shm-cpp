@@ -54,7 +54,7 @@ include/shm_ipc/
   acceptor.hpp        — 监听 Unix socket，TryAccept 非阻塞握手（ConnectionOptions::handshake_timeout）
   connection.hpp      — 可移动连接：Connect / TryReceive[Batch] / TrySend[Messages] / ReserveSend+CommitSend / Progress / Attach
   endpoint.hpp        — Unix socket 路径（拒绝嵌入 NUL / 过长路径）
-  message_codec.hpp   — PodMessageCodec<T> / ProtobufMessageCodec<T>（asio 风格 codec 概念）
+  message_codec.hpp   — PodMessageCodec<T> / ProtobufMessageCodec<T>（编译期 codec 概念：EncodedSize / Encode / Decode）
   buffer.hpp          — ConstBuffer / MutableBuffer / MessageView
   detail/             — FdExchange（非阻塞 SCM_RIGHTS）、ChannelAccess（环与 fd 访问）、NonCopyable
   error.hpp           — 统一错误码 ErrorCode + errno 归类（公共 API 不抛显式异常）
@@ -115,5 +115,5 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - 握手校验对端 memfd 尺寸 — 收到 memfd 后先 fstat 比对 `Ring::kShmSize` 再 mmap；两端 Capacity 不一致或恶意 0 字节 fd 会直接拒绝（`kSizeMismatch`），而不是在环尾访问时 SIGBUS（test_codec Test 16 回归）
 - FrameReader 回退缓冲按需增长 — `BufSize` 仅作初始 reserve，跨环尾的大帧不再因 64KB 固定缓冲被判毒帧丢弃；`-2` 仅表示显式配置的 `MaxBufSize` 上限被超过
 - BatchWriter 契约收紧 — moved-from 对象拒绝写入；`CommitReserve` 在 release 下也校验"已 Reserve 且长度一致"；`CommitRead`/`RewindTo` 越界时 debug assert、release 钳制
-- `detail::FdExchange` 是握手 SCM_RIGHTS 记录的唯一实现 — 同步握手传 deadline（kWouldBlock → poll 等待），Asio 增量握手不传（直接返回 kWouldBlock）；复用同一实例收发第二条记录前必须 `Reset()`
+- `detail::FdExchange` 是握手 SCM_RIGHTS 记录的唯一实现 — 同步握手传 deadline（kWouldBlock → poll 等待），`Connection` 的增量握手不传（直接返回 kWouldBlock）；复用同一实例收发第二条记录前必须 `Reset()`
 - RingBuf::Init 原地构造 RingHeader — 原子对象必须有生命周期起点（不能只对 mmap 原始内存 memset），并校验 64B 对齐

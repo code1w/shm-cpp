@@ -160,7 +160,7 @@ POD 使用 `PodMessageCodec<T>`，类型通过 `SHM_IPC_REGISTER_POD` 注册。`
 
 ## 边界
 
-旧的 `IoContext` / `Executor` / `SteadyTimer` 与全部 `Async*` 回调接口已于 2026-12-04 删除：它们是 Asio 风格的 completion 模型，需要完成队列、操作对象与引用计数才能保证"恰好一次完成"，而本机 IPC 的连接数用不上这套机制。
+控制面只提供 readiness 语义：没有回调、没有完成队列、没有操作对象，因此也不需要引用计数与"恰好一次完成"的收尾路径。本机 IPC 的连接数用不上 completion 模型那套机制。
 
 复用 RingBuf、镜像映射与通知协议；共用 memfd 验证和消息头定义。API 每方向使用默认 8MiB 环，消息帧为 `[MsgHeader 8B][payload]`，与低层 `RingChannel` 加帧层（`Send` / `FrameReader`）互通，`test_connection` 的裸通道互通用例已验证。
 

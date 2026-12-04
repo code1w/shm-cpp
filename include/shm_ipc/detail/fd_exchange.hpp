@@ -7,8 +7,8 @@ namespace shm::detail {
 // handshake: [tag u32][252 zero bytes], the fd rides on the first byte. Every
 // syscall is nonblocking and partial progress survives a readiness suspension.
 // With a deadline, kWouldBlock turns into a poll wait, so the synchronous
-// RingChannel handshake and the incremental Asio handshake share one wire
-// protocol and one parser.
+// RingChannel handshake and the readiness-driven Connection handshake share one
+// wire protocol and one parser.
 class FdExchange
 {
  public:

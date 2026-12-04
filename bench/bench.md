@@ -12,7 +12,7 @@
 | `bench_reactor_server` / `bench_reactor_echo` | readiness 接口 1KiB 随机 batch echo：双方批量收割 + 批量发布，客户端输出 JSON（`rpc_s`、`p50_ns`、`p99_ns`、`batch_mean`）。`BATCH_MAX` 上限 2^20，超过环容量（约 8180 条）的 batch 由背压分多次 flush |
 | `bench_decoded_server` | 与 `bench_reactor_server` 同源，服务端先解码为 POD 再回复（`SHM_ECHO_DECODE_REPLY`），用于评估 codec 开销 |
 
-### 运行 Asio 风格基准
+### 运行 readiness 风格基准
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
@@ -31,7 +31,7 @@ taskset -c 13 build/bench_reactor_echo /tmp/shm-bench.socket 1 1 10 1       # ba
 
 ## 历史数据：裸 ring vs Unix socket
 
-以下为 2026-11 之前的传输层 busy-poll 测量，与当前 Asio 风格接口的结果应分别解读。
+以下为 2026-11 之前的传输层 busy-poll 测量，与当前 readiness 接口的结果应分别解读。
 
 ## 测试环境
 

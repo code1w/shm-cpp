@@ -25,11 +25,11 @@
 公共接口是 readiness 模型：`Reactor::Wait` 只把就绪状态写回各 `Channel`，由调用方查询后决定做什么，没有回调、没有事件循环、没有完成队列。数据面通过 `TryReceiveBatch` 批量收割（一次 `Peek`、循环解析、一次 `CommitRead`），`TrySendMessages` 支持 POD / Protobuf 数组或消息指针数组，直接编码多帧后统一发布，并返回已提交前缀长度。连接握手真正非阻塞；POD/Protobuf codec 与传输分离，全部接口使用错误码和不抛异常的存储。
 
 ```sh
-cmake -S . -B build-async -DCMAKE_BUILD_TYPE=Release
-cmake --build build-async --target async_echo_server async_echo_client
-./build-async/async_echo_server /tmp/shm-async-echo.socket
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target reactor_echo_server reactor_echo_client
+./build/reactor_echo_server /tmp/shm-reactor-echo.socket
 # 另一个终端：
-./build-async/async_echo_client /tmp/shm-async-echo.socket 10000
+./build/reactor_echo_client /tmp/shm-reactor-echo.socket 10000
 ```
 
 [接口与生命周期约定](docs/reactor.md)说明缓冲区所有权、握手推进、就绪状态与批量收发语义。仓库只保留这一套上层接口；`ring_channel.hpp` / `codec.hpp` 等裸通道层仍可直接使用（见下文"API 用法"）。
@@ -48,7 +48,7 @@ cmake .. -DCMAKE_BUILD_TYPE=Release
 make -j$(nproc)
 ```
 
-生成示例 `async_echo_server` / `async_echo_client`，基准 `bench_async_server` / `bench_async_echo` / `bench_shm` / `bench_socket` / `bench_batch` / `bench_codec`，以及 `test_*` 测试程序（找到 `3rd/protobuf` 时额外生成 proto 相关目标）。`./build.sh` 一键构建，`./build.sh --test` 构建并运行全部测试。
+生成示例 `reactor_echo_server` / `reactor_echo_client`，基准 `bench_reactor_server` / `bench_reactor_echo` / `bench_shm` / `bench_socket` / `bench_batch` / `bench_codec`，以及 `test_*` 测试程序。`./build.sh` 一键构建，`./build.sh --test` 构建并运行全部测试。
 
 ## 通道版本与边界保证
 
@@ -71,13 +71,13 @@ make -j$(nproc)
 终端 1 — 启动服务端（第二个参数 `1` 开启 busy 轮询）：
 
 ```bash
-./build/async_echo_server /tmp/shm-async-echo.socket 1
+./build/reactor_echo_server /tmp/shm-reactor-echo.socket 1
 ```
 
-终端 2 — 启动客户端，收发 10000 条 `AsyncEchoMessage` 后自动退出：
+终端 2 — 启动客户端，收发 10000 条 `EchoMessage` 后自动退出：
 
 ```bash
-./build/async_echo_client /tmp/shm-async-echo.socket 10000
+./build/reactor_echo_client /tmp/shm-reactor-echo.socket 10000
 ```
 
 客户端发送带序号的 POD 消息，服务端原样回显，客户端校验后打印 `completed N echo RPCs`。
@@ -89,14 +89,13 @@ shm-cpp/
 ├── CMakeLists.txt / build.sh
 ├── include/shm_ipc/
 │   ├── reactor.hpp           # readiness 多路复用（Channel + Reactor）
-│   ├── io_context.hpp        # 完成队列、Executor、busy 轮询
-│   ├── acceptor.hpp / connection.hpp / steady_timer.hpp / endpoint.hpp
+│   ├── acceptor.hpp / connection.hpp / endpoint.hpp
 │   ├── message_codec.hpp     # PodMessageCodec<T> / ProtobufMessageCodec<T>
 │   ├── ring_channel.hpp      # 双向环形缓冲区通道 + fd 握手 + eventfd 通知
 │   ├── ringbuf.hpp           # 字节环形缓冲区（变长消息，模板化容量）
 │   ├── codec.hpp / frame_reader.hpp / message_header.hpp   # 帧层
 │   └── common.hpp            # RAII 封装 (UniqueFd, MmapRegion) 和 fd 传递工具
-├── src/                      # async_echo_server / async_echo_client
+├── src/                      # reactor_echo_server / reactor_echo_client
 ├── bench/                    # 基准程序与归档结果
 └── test/                     # assert 风格测试，无测试框架
 ```

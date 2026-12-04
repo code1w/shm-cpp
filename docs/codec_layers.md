@@ -97,7 +97,7 @@ FrameReader 通过 `Peek` 窥探 ring 中的数据，解析 MsgHeader 确定帧�
 
 ### 类型编解码层：message_codec.hpp
 
-**职责**：将具体类型序列化为 payload 字节、从 payload 反序列化回对象。定义 payload 的内部格式。codec 是一个编译期概念（`EncodedSize` / `Encode` / `Decode` 三个 noexcept 成员），`Connection` 的 `StartReceive` / `TrySendMessage(s)` / `AsyncSendMessage` 以模板参数接收任意满足该概念的 codec，没有虚调用。
+**职责**：将具体类型序列化为 payload 字节、从 payload 反序列化回对象。定义 payload 的内部格式。codec 是一个编译期概念（`EncodedSize` / `Encode` / `Decode` 三个 noexcept 成员），`Connection` 的 `TrySend(const T&)` 以模板参数接收任意满足该概念的 codec，没有虚调用。
 
 #### PodMessageCodec\<T\>
 
@@ -153,16 +153,15 @@ Connection::TrySendMessage(codec, msg)
        └─ Flush() + NotifyPeer()              ← 传输层
 ```
 
-### 读取路径（Connection::StartReceive）
+### 读取路径（Connection::TryReceiveBatch）
 
 ```
-IoContext::Run → reactor_.probe() → ConnectionState::DrainStream()
+Connection::TryReceiveBatch(views, max, count*)
   │
   ├─ Peek(seg1, seg2)                         ← 传输层：整段连续快照，镜像映射下永远单段
   ├─ 内联解析 MsgHeader，校验 len，切片为 MessageView
-  ├─ subscription->deliver(view)              ← 直接投递给用户 handler（不排 completion）
-  │    └─ typed 版本：codec.decode(view.bytes, output) → handler(ec, output)
-  ├─ 处理完快照内全部完整帧（默认每轮 ≤ 256 条）
+  ├─ 填入调用方的 views 数组（不经回调、不排完成队列）
+  ├─ 处理完快照内全部完整帧（条数上限由调用方的数组容量决定）
   └─ CommitRead(已消费字节数)                  ← 一次发布读游标
 ```
 

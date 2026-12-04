@@ -4,10 +4,10 @@
 
 当前目录：
 
-- `2026-12-04_reactor_vs_socket/` — readiness 接口（IoContext 已删除）vs Unix socket：1024 B 串行 ping-pong 对等对照，另附与删除前异步实现的同会话交替对比。`README.md` 是结论与完整表格。
+- `2026-12-04_reactor_vs_socket/` — readiness 接口 vs Unix socket：1024 B 串行 ping-pong 对等对照，另附与删除前异步实现的同会话交替对比。`README.md` 是结论与完整表格。
 
 历史：
 
-- `2026-12-03_shm_vs_socket/` 与 `2026-12-03_shm_batch_sweep/` 由已删除的 `bench_async_server` / `bench_async_echo` 测得，不能从当前源码树复现；已于 2026-12-04 随 IoContext 一起移除，内容见 git 历史（`4bf3a4c0` 及之前）。
+- `2026-12-03_shm_vs_socket/` 与 `2026-12-03_shm_batch_sweep/` 由已删除的 `bench_async_*` 测得，不能从当前源码树复现；已于 2026-12-04 移除，内容见 git 历史（`4bf3a4c0` 及之前）。
 - 2026-12-01 的三个旧目录由 `bench_acceptance` 测得，同样已移除（报告与汇总 `66d24b78`）。
 - 2026-11-07 至 2026-11-30 的各轮结果已在 2026-12-01 清理。

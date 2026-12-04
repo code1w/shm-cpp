@@ -27,4 +27,4 @@ for name,flags,negative in cases:
     if not matched: raise RuntimeError(name)
 (out/'results.json').write_text(json.dumps(results,indent=2)+'\n')
 (out/'checker-version.txt').write_text(version)
-(out/'sources.sha256').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+str(p.relative_to(root))+'\n' for p in [root/'test/modelcheck/reader_rearm_audit.c',root/'test/modelcheck/run_audit.py',root/'include/shm_ipc/detail/connection_state.hpp',root/'include/shm_ipc/ringbuf.hpp']))
+(out/'sources.sha256').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+str(p.relative_to(root))+'\n' for p in [root/'test/modelcheck/reader_rearm_audit.c',root/'test/modelcheck/run_audit.py',root/'include/shm_ipc/ringbuf.hpp']))
