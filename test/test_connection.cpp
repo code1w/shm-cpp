@@ -7,6 +7,8 @@
 //  6. 握手超时：只连接不握手的对端导致 kTimeout
 //  7. 路径归属：Close 删除自己创建的路径，被替换的路径保留
 //  8. 与裸 RingChannel 通道互通（对端使用 CreateRingChannel + FrameReader）
+//  9. 零拷贝发送：ReserveSend 直接写入环内空间，CommitSend 后对端收到同样字节
+// 10. 零拷贝状态机：重复预留、未预留提交、放弃、关闭时丢弃、与批量帧交错、环满
 #include <shm_ipc/acceptor.hpp>
 #include <shm_ipc/connection.hpp>
 #include <shm_ipc/reactor.hpp>
@@ -353,6 +355,164 @@ void raw_channel_interop()
     CHECK(::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     std::printf("  PASS: interoperates with the raw ring channel\n");
 }
+void zero_copy_send_roundtrip()
+{
+    test_path name("zero-copy");
+    loopback loop;
+    CHECK(loop.acceptor.Open(shm::Endpoint(name.value)) == ErrorCode::kOk);
+    loop.acceptor.Attach(loop.reactor);
+    CHECK(loop.client.Connect(shm::Endpoint(name.value)) == ErrorCode::kOk);
+    loop.client.Attach(loop.reactor);
+    CHECK(loop.reactor.Wait(200) == ErrorCode::kOk);
+    CHECK(loop.acceptor.TryAccept(&loop.server) == ErrorCode::kOk);
+    CHECK(loop.pump());
+
+    // 直接把 payload 写进环内预留空间，不再经过调用方缓冲区。
+    static constexpr std::size_t size = 4096;
+    shm::MutableBuffer slot{};
+    CHECK(loop.client.ReserveSend(size, &slot) == ErrorCode::kOk);
+    CHECK(slot.data && slot.size == size);
+    auto* bytes = static_cast<char*>(slot.data);
+    for (std::size_t i = 0; i < size; ++i)
+        bytes[i] = static_cast<char>(i & 0xff);
+    CHECK(loop.client.CommitSend() == ErrorCode::kOk);
+
+    MessageView view;
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kOk);
+    CHECK(view.bytes.size == size);
+    for (std::size_t i = 0; i < size; ++i)
+        CHECK(static_cast<const char*>(view.bytes.data)[i] == static_cast<char>(i & 0xff));
+    CHECK(view.sequence == 0);
+    std::printf("  PASS: reserved payload is delivered unchanged\n");
+}
+
+void zero_copy_send_state_machine()
+{
+    test_path name("zero-copy-state");
+    loopback loop;
+    CHECK(loop.acceptor.Open(shm::Endpoint(name.value)) == ErrorCode::kOk);
+    loop.acceptor.Attach(loop.reactor);
+    CHECK(loop.client.Connect(shm::Endpoint(name.value)) == ErrorCode::kOk);
+    loop.client.Attach(loop.reactor);
+    CHECK(loop.reactor.Wait(200) == ErrorCode::kOk);
+    CHECK(loop.acceptor.TryAccept(&loop.server) == ErrorCode::kOk);
+    CHECK(loop.pump());
+
+    shm::MutableBuffer slot{};
+    // 未预留时提交/放弃都是错误或空操作。
+    CHECK(loop.client.CommitSend() == ErrorCode::kInvalidArgument);
+    loop.client.CancelSend();
+    // 长度非法。
+    CHECK(loop.client.ReserveSend(0, &slot) == ErrorCode::kInvalidArgument);
+    CHECK(loop.client.ReserveSend(1024, nullptr) == ErrorCode::kInvalidArgument);
+    CHECK(loop.client.ReserveSend(8u * 1024 * 1024, &slot) == ErrorCode::kInvalidArgument);
+
+    CHECK(loop.client.ReserveSend(512, &slot) == ErrorCode::kOk);
+    // 预留期间不能再预留，其他发送接口也让路。
+    shm::MutableBuffer second{};
+    CHECK(loop.client.ReserveSend(512, &second) == ErrorCode::kWouldBlock);
+    char payload[16] = {};
+    CHECK(loop.client.TrySend(shm::Buffer(payload, sizeof(payload))) == ErrorCode::kWouldBlock);
+    // 放弃后什么都不发布，其他接口恢复可用。
+    loop.client.CancelSend();
+    MessageView view;
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kWouldBlock);
+    CHECK(loop.client.TrySend(shm::Buffer(payload, sizeof(payload))) == ErrorCode::kOk);
+
+    // 预留后关闭连接：未提交的数据不得泄漏给对端。
+    CHECK(loop.client.ReserveSend(512, &slot) == ErrorCode::kOk);
+    std::memset(slot.data, 0x5a, slot.size);
+    loop.client.Close();
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kOk);  // 上一条 TrySend 的消息
+    CHECK(view.bytes.size == sizeof(payload));
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kWouldBlock);
+    std::printf("  PASS: reserve/commit/cancel state machine is enforced\n");
+}
+
+void zero_copy_send_interleaves_with_batch()
+{
+    test_path name("zero-copy-batch");
+    loopback loop;
+    CHECK(loop.acceptor.Open(shm::Endpoint(name.value)) == ErrorCode::kOk);
+    loop.acceptor.Attach(loop.reactor);
+    CHECK(loop.client.Connect(shm::Endpoint(name.value)) == ErrorCode::kOk);
+    loop.client.Attach(loop.reactor);
+    CHECK(loop.reactor.Wait(200) == ErrorCode::kOk);
+    CHECK(loop.acceptor.TryAccept(&loop.server) == ErrorCode::kOk);
+    CHECK(loop.pump());
+
+    // 零拷贝帧与批量帧交错发送，序号必须连续。
+    char payload[64];
+    std::memset(payload, 1, sizeof(payload));
+    CHECK(loop.client.TrySend(shm::Buffer(payload, sizeof(payload))) == ErrorCode::kOk);
+    shm::MutableBuffer slot{};
+    CHECK(loop.client.ReserveSend(128, &slot) == ErrorCode::kOk);
+    std::memset(slot.data, 2, slot.size);
+    CHECK(loop.client.CommitSend() == ErrorCode::kOk);
+    std::vector<shm::ConstBuffer> items(3, shm::Buffer(payload, sizeof(payload)));
+    std::size_t committed = 0;
+    CHECK(loop.client.TrySendMessages(items.data(), items.size(), &committed) == ErrorCode::kOk);
+    CHECK(committed == items.size());
+
+    MessageView views[8];
+    std::size_t count = 0;
+    CHECK(loop.server.TryReceiveBatch(views, 8, &count) == ErrorCode::kOk);
+    CHECK(count == 5);
+    for (std::size_t i = 0; i < count; ++i)
+        CHECK(views[i].sequence == i);
+    CHECK(views[0].bytes.size == 64);
+    CHECK(views[1].bytes.size == 128);
+    CHECK(static_cast<const char*>(views[1].bytes.data)[0] == 2);
+    CHECK(views[2].bytes.size == 64 && views[4].bytes.size == 64);
+    std::printf("  PASS: zero-copy frames interleave with batched frames\n");
+}
+
+void zero_copy_send_saturates_ring()
+{
+    test_path name("zero-copy-full");
+    loopback loop;
+    CHECK(loop.acceptor.Open(shm::Endpoint(name.value)) == ErrorCode::kOk);
+    loop.acceptor.Attach(loop.reactor);
+    CHECK(loop.client.Connect(shm::Endpoint(name.value)) == ErrorCode::kOk);
+    loop.client.Attach(loop.reactor);
+    CHECK(loop.reactor.Wait(200) == ErrorCode::kOk);
+    CHECK(loop.acceptor.TryAccept(&loop.server) == ErrorCode::kOk);
+    CHECK(loop.pump());
+
+    // 接收端不读，持续零拷贝发送直到环满；环满时必须返回 kWouldBlock
+    // 而不是给出一个越界的指针。
+    const std::size_t size = 256 * 1024;
+    std::size_t sent       = 0;
+    ErrorCode ec           = ErrorCode::kOk;
+    while (ec == ErrorCode::kOk && sent < 64)
+    {
+        shm::MutableBuffer slot{};
+        ec = loop.client.ReserveSend(size, &slot);
+        if (ec != ErrorCode::kOk)
+            break;
+        CHECK(slot.size == size);
+        std::memset(slot.data, 3, slot.size);
+        ec = loop.client.CommitSend();
+        ++sent;
+    }
+    CHECK(ec == ErrorCode::kWouldBlock);
+    CHECK(sent > 0);
+    CHECK(loop.client.ReserveSend(1, nullptr) == ErrorCode::kInvalidArgument);
+    // 排空后恢复。
+    MessageView view;
+    std::size_t received = 0;
+    while (loop.server.TryReceive(&view) == ErrorCode::kOk)
+    {
+        CHECK(view.bytes.size == size);
+        ++received;
+    }
+    CHECK(received == sent);
+    shm::MutableBuffer slot{};
+    CHECK(loop.client.ReserveSend(size, &slot) == ErrorCode::kOk);
+    CHECK(loop.client.CommitSend() == ErrorCode::kOk);
+    std::printf("  PASS: full ring reports kWouldBlock instead of an out-of-range pointer\n");
+}
+
 }  // namespace
 
 int main()
@@ -365,6 +525,10 @@ int main()
     slow_peer_times_out();
     path_ownership();
     raw_channel_interop();
+    zero_copy_send_roundtrip();
+    zero_copy_send_state_machine();
+    zero_copy_send_interleaves_with_batch();
+    zero_copy_send_saturates_ring();
     std::printf("=== TEST PASSED ===\n");
     return 0;
 }

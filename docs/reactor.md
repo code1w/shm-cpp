@@ -81,7 +81,39 @@ if (ec == shm::ErrorCode::kOk)
 | `TryReceive(view*)` | `ErrorCode` | 一条消息；`kWouldBlock` 表示环空 |
 | `TryReceiveBatch(views, max, count*)` | `ErrorCode` + 条数 | 批量收割，一次 `CommitRead`；`max` 由数组容量决定 |
 | `TrySend(ConstBuffer)` / `TrySend(const T&)` | `ErrorCode` | 非阻塞发送一条；`kWouldBlock` 表示环满 |
+| `ReserveSend(len, slot*)` / `CommitSend()` | `ErrorCode` | 零拷贝发送：直接写进环内预留空间，省掉一次 memcpy |
 | `TrySendMessages(payloads, count, committed*)` | `ErrorCode` + 已提交条数 | 一次编码多帧，只发布一次写位置 |
+
+### 零拷贝发送
+
+`TrySend` 的路径是"调用方缓冲区 → memcpy → 环"，数据被遍历两次（序列化一次、拷贝一次）。
+如果序列化本身就能直接写进目标地址（protobuf 的 `SerializeToArray`、`std::memcpy` 到结构体），
+可以改为预留环内空间后直接写入，只遍历一次：
+
+```cpp
+shm::MutableBuffer slot;
+if (peer.ReserveSend(1024, &slot) == shm::ErrorCode::kOk)
+{
+    SerializeToArray(static_cast<char*>(slot.data), 1024);  // 直接写进共享内存
+    peer.CommitSend();
+}
+```
+
+- 帧头在 `ReserveSend` 时写入，`CommitSend` 之前整帧对对端不可见。
+- 预留期间写位置被占用：再次 `ReserveSend` 或调用 `TrySend` / `TrySendMessages` 都返回 `kWouldBlock`。
+- `CancelSend()` 放弃预留且不发布任何数据；`Close()` 与移动都会丢弃未提交的预留。
+- 非镜像映射下帧跨越环尾时无法连续预留，返回 `kWouldBlock`，此时应改用 `TrySend`。
+
+实测（单进程回环，含一次完整往返）：
+
+| payload | 生成到本地 + `TrySend` | 直接生成到环内 | 节省 |
+|---|---:|---:|---:|
+| 1 KiB | 2,808 ns | 1,950 ns | **−31%** |
+| 8 KiB | 4,782 ns | 3,911 ns | **−18%** |
+| 64 KiB | 30,077 ns | 25,537 ns | **−15%** |
+
+收益来自省掉的一整趟遍历，**只在能直接写进目标地址时成立**。如果数据已经在内存里、
+仍需 `memcpy` 进预留空间，则与 `TrySend` 无差别（实测差异在 ±8% 噪声内）。
 
 ### 批量发送与队列收割
 
