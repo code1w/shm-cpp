@@ -109,34 +109,9 @@ class MmapRegion
 {
  public:
     MmapRegion() = default;
-    ~MmapRegion()
-    {
-        if (addr_ != MAP_FAILED)
-        {
-            ::munmap(addr_, size_);
-        }
-    }
-
-    MmapRegion(MmapRegion&& o) noexcept
-        : addr_(std::exchange(o.addr_, MAP_FAILED)), size_(o.size_), mirrored_(o.mirrored_)
-    {
-        o.mirrored_ = false;
-    }
-    MmapRegion& operator=(MmapRegion&& o) noexcept
-    {
-        if (this != &o)
-        {
-            if (addr_ != MAP_FAILED)
-            {
-                ::munmap(addr_, size_);
-            }
-            addr_       = std::exchange(o.addr_, MAP_FAILED);
-            size_       = std::exchange(o.size_, 0);
-            mirrored_   = o.mirrored_;
-            o.mirrored_ = false;
-        }
-        return *this;
-    }
+    ~MmapRegion();
+    MmapRegion(MmapRegion&& o) noexcept;
+    MmapRegion& operator=(MmapRegion&& o) noexcept;
     MmapRegion(const MmapRegion&)            = delete;
     MmapRegion& operator=(const MmapRegion&) = delete;
 
@@ -145,31 +120,7 @@ class MmapRegion
      * @return kOk 成功；kInvalidArgument 参数非法；否则映射失败（errno 出参）
      */
     [[nodiscard]]
-    ErrorCode Map(int fd, std::size_t size, int prot, int flags, int* sys_errno = nullptr) noexcept
-    {
-        if (fd < 0 || size == 0)
-        {
-            return ErrorCode::kInvalidArgument;
-        }
-
-        void* addr = ::mmap(nullptr, size, prot, flags, fd, 0);
-        if (addr == MAP_FAILED)
-        {
-            if (sys_errno)
-            {
-                *sys_errno = errno;
-            }
-            return ErrnoToErrorCode(errno);
-        }
-        if (addr_ != MAP_FAILED)
-        {
-            ::munmap(addr_, size_);
-        }
-        addr_     = addr;
-        size_     = size;
-        mirrored_ = false;
-        return ErrorCode::kOk;
-    }
+    ErrorCode Map(int fd, std::size_t size, int prot, int flags, int* sys_errno = nullptr) noexcept;
 
     /**
      * @brief 建立"数据区镜像"映射：同一 memfd 的 data 区连续映射两圈
@@ -189,53 +140,7 @@ class MmapRegion
      */
     [[nodiscard]]
     ErrorCode MapMirrored(int fd, std::size_t file_size, std::size_t data_offset, std::size_t capacity, int prot,
-                          int flags, int* sys_errno = nullptr) noexcept
-    {
-        if (fd < 0 || capacity == 0 || data_offset + capacity != file_size)
-        {
-            return ErrorCode::kInvalidArgument;
-        }
-
-        const long page             = ::sysconf(_SC_PAGESIZE);
-        const std::size_t page_size = (page > 0) ? static_cast<std::size_t>(page) : 4096u;
-        if (data_offset % page_size != 0)
-        {
-            return ErrorCode::kInvalidArgument;
-        }
-
-        // VA 预留：header 页 + 两圈 data
-        const std::size_t reserve = file_size + capacity;
-        void* base                = ::mmap(nullptr, reserve, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (base == MAP_FAILED)
-        {
-            return ErrnoFailure(errno, sys_errno);
-        }
-
-        // 第一圈：完整文件（header + data）
-        if (::mmap(base, file_size, prot, flags | MAP_FIXED, fd, 0) == MAP_FAILED)
-        {
-            const int err = errno;
-            ::munmap(base, reserve);
-            return ErrnoFailure(err, sys_errno);
-        }
-        // 第二圈：仅 data 区，紧接在第一圈 data 末尾
-        void* second = static_cast<char*>(base) + file_size;
-        if (::mmap(second, capacity, prot, flags | MAP_FIXED, fd, static_cast<off_t>(data_offset)) == MAP_FAILED)
-        {
-            const int err = errno;
-            ::munmap(base, reserve);
-            return ErrnoFailure(err, sys_errno);
-        }
-
-        if (addr_ != MAP_FAILED)
-        {
-            ::munmap(addr_, size_);
-        }
-        addr_     = base;
-        size_     = reserve;
-        mirrored_ = true;
-        return ErrorCode::kOk;
-    }
+                          int flags, int* sys_errno = nullptr) noexcept;
 
     [[nodiscard]]
     void* Get() const noexcept
@@ -288,29 +193,7 @@ struct IoDeadline
     explicit IoDeadline(int timeout_ms) : end(std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms))
     {}
 
-    ErrorCode Wait(int fd, short events, int* sys_errno) const noexcept
-    {
-        for (;;)
-        {
-            const auto remaining = end - std::chrono::steady_clock::now();
-            if (remaining <= std::chrono::steady_clock::duration::zero())
-            {
-                if (sys_errno)
-                    *sys_errno = ETIMEDOUT;
-                return ErrorCode::kTimeout;
-            }
-            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(remaining).count();
-            const int ms  = static_cast<int>(std::min<int64_t>((us + 999) / 1000, INT32_MAX));
-            pollfd pfd{fd, events, 0};
-            const int rc = ::poll(&pfd, 1, ms);
-            if (rc > 0)
-                return ErrorCode::kOk;  // HUP/ERR 交由 sendmsg/recvmsg 解释
-            if (rc == 0)
-                continue;  // 用绝对时钟确认真正超时
-            if (errno != EINTR)
-                return ErrnoFailure(errno, sys_errno);
-        }
-    }
+    ErrorCode Wait(int fd, short events, int* sys_errno) const noexcept;
 };
 
 /**
