@@ -130,9 +130,9 @@ void Connection::Detach() noexcept
 {
     if (!reactor_)
         return;
-    reactor_->Detach(socket_channel_);
-    reactor_->Detach(notify_channel_);
-    reactor_->Detach(timeout_channel_);
+    socket_channel_.Detach();
+    notify_channel_.Detach();
+    timeout_channel_.Detach();
     reactor_ = nullptr;
 }
 
@@ -177,13 +177,13 @@ void Connection::RegisterChannels() noexcept
         return;
     if (handshaking_)
     {
-        (void)reactor_->Attach(timeout_channel_);
-        (void)reactor_->Attach(socket_channel_);
+        timeout_channel_.Attach(*reactor_);
+        socket_channel_.Attach(*reactor_);
     }
     else if (established_)
     {
-        (void)reactor_->Attach(notify_channel_);
-        (void)reactor_->Attach(socket_channel_);
+        notify_channel_.Attach(*reactor_);
+        socket_channel_.Attach(*reactor_);
     }
 }
 
@@ -275,7 +275,7 @@ void Connection::ProgressHandshake() noexcept
     timeout_channel_.DisableAll();
     timeout_.Reset();
     if (reactor_)
-        reactor_->Detach(timeout_channel_);
+        timeout_channel_.Detach();
     notify_channel_.SetFd(channel_.NotifyReadFd());
     notify_channel_.EnableReading();
     if (busy_polling_)

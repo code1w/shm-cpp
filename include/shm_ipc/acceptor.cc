@@ -46,7 +46,7 @@ ErrorCode Acceptor::Open(const Endpoint& local, int backlog) noexcept
     channel_.SetFd(socket_.Get());
     channel_.EnableReading();
     if (reactor_)
-        (void)reactor_->Attach(channel_);
+        channel_.Attach(*reactor_);
     return ErrorCode::kOk;
 }
 
@@ -55,13 +55,13 @@ void Acceptor::Attach(Reactor& reactor) noexcept
     Detach();
     reactor_ = &reactor;
     if (socket_)
-        (void)reactor_->Attach(channel_);
+        channel_.Attach(*reactor_);
 }
 
 void Acceptor::Detach() noexcept
 {
     if (reactor_)
-        reactor_->Detach(channel_);
+        channel_.Detach();
     reactor_ = nullptr;
 }
 

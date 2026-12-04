@@ -46,8 +46,8 @@ int main()
         ready_channel.EnableReading();
         idle_channel.SetFd(idle.Get());
         idle_channel.EnableReading();
-        assert(reactor.Attach(ready_channel) == ErrorCode::kOk);
-        assert(reactor.Attach(idle_channel) == ErrorCode::kOk);
+        ready_channel.Attach(reactor);
+        idle_channel.Attach(reactor);
         assert(reactor.Size() == 2);
 
         assert(reactor.Wait(20) == ErrorCode::kOk);
@@ -65,7 +65,7 @@ int main()
     }
     std::printf("  PASS: readiness is reported per channel\n");
 
-    // 3. 注销与重复注册
+    // 3. 注销、重新注册与幂等性
     {
         Reactor reactor;
         shm::UniqueFd fd;
@@ -73,23 +73,25 @@ int main()
         Channel channel;
         channel.SetFd(fd.Get());
         channel.EnableReading();
-        assert(reactor.Attach(channel) == ErrorCode::kOk);
-        // 已注册的 channel 不能再次注册。
-        assert(reactor.Attach(channel) == ErrorCode::kInvalidArgument);
+        channel.Attach(reactor);
+        assert(channel.Attached() && reactor.Size() == 1);
+        // 重复注册是幂等的：先注销再注册，不会在 Reactor 里留下两份。
+        channel.Attach(reactor);
+        assert(channel.Attached() && reactor.Size() == 1);
         signal_eventfd(fd.Get());
         assert(reactor.Wait(1000) == ErrorCode::kOk && channel.ReadReady());
 
-        reactor.Detach(channel);
+        channel.Detach();
         assert(reactor.Size() == 0 && !channel.Attached());
         assert(!channel.ReadReady());
         // 注销后 Wait 只按超时返回，不会被残留事件唤醒。
         assert(reactor.Wait(20) == ErrorCode::kOk);
         assert(!channel.ReadReady());
         // 未注册的 channel 注销无效果。
-        reactor.Detach(channel);
+        channel.Detach();
         assert(reactor.Size() == 0);
     }
-    std::printf("  PASS: detach clears readiness and rejects double attach\n");
+    std::printf("  PASS: detach clears readiness and re-attach is idempotent\n");
 
     // 4. 移动已注册的 channel 会自动注销
     {
@@ -99,7 +101,7 @@ int main()
         Channel source;
         source.SetFd(fd.Get());
         source.EnableReading();
-        assert(reactor.Attach(source) == ErrorCode::kOk);
+        source.Attach(reactor);
         Channel moved(std::move(source));
         assert(!source.Attached() && !moved.Attached());
         assert(reactor.Size() == 0);
@@ -113,7 +115,8 @@ int main()
     {
         Reactor reactor;
         Channel channel;
-        assert(reactor.Attach(channel) == ErrorCode::kInvalidArgument);
+        channel.Attach(reactor);
+        assert(!channel.Attached() && reactor.Size() == 0);
     }
     std::printf("  PASS: channel without fd cannot attach\n");
 

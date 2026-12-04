@@ -41,11 +41,6 @@ class Reactor : public detail::NonCopyable
     Reactor() noexcept = default;
     ~Reactor();
 
-    /// @brief 注册一个 channel；重复注册返回 kInvalidArgument
-    [[nodiscard]]
-    ErrorCode Attach(Channel& channel) noexcept;
-    /// @brief 注销一个 channel；未注册时无效果
-    void Detach(Channel& channel) noexcept;
     /// @brief poll 所有已注册的 fd，把结果写回各 channel
     ///
     /// 本函数不调用任何用户代码，因此 Wait 期间不会有 channel 被注销或销毁。
@@ -61,16 +56,24 @@ class Reactor : public detail::NonCopyable
     }
 
  private:
+    // 注册与注销只经由 Channel 发起：Channel 需要同时记录自己挂在哪个
+    // Reactor 上，才能在移动或析构时自我注销。muduo 用构造函数固定 loop
+    // 达到同样效果；这里 Channel 是默认构造、事后注册，所以把入口收敛到它。
+    friend class Channel;
+    /// @brief 注册一个 channel；fd 未设置时返回 kInvalidArgument
     [[nodiscard]]
-    ErrorCode Snapshot() noexcept;
-    Channel* Find(uint64_t id) const noexcept;
-    Channel* head_        = nullptr;
-    uint64_t next_id_     = 1;
+    ErrorCode Attach(Channel& channel) noexcept;
+    /// @brief 注销一个 channel；未注册时无效果
+    void Detach(Channel& channel) noexcept;
+
+    // 注册表与 poll 缓冲区一起按需增长；分配失败返回 kNoMemory。
+    [[nodiscard]]
+    ErrorCode Reserve(std::size_t capacity) noexcept;
+
+    Channel** channels_   = nullptr;
     std::size_t size_     = 0;
     std::size_t capacity_ = 0;
-    std::size_t count_    = 0;
     pollfd* pollfds_      = nullptr;
-    uint64_t* identities_ = nullptr;
 };
 }  // namespace shm
 #endif  // SHM_IPC_REACTOR_H_

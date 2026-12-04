@@ -24,8 +24,9 @@ class Reactor;
 
 /// @brief 一个 fd 的就绪订阅：关注哪些事件、上一次 poll 的结果
 ///
-/// Channel 是侵入式注册对象，由 I/O 对象（Acceptor / Connection）持有；
-/// 移动时会自动从 Reactor 注销，避免 Reactor 持有旧地址。
+/// Channel 由 I/O 对象（Acceptor / Connection）持有，注册关系则由 Reactor
+/// 维护——Channel 自身不携带链表指针。移动或析构时会自动从 Reactor 注销，
+/// 避免 Reactor 持有旧地址。
 class Channel : public detail::NonCopyable
 {
  public:
@@ -58,6 +59,11 @@ class Channel : public detail::NonCopyable
     {
         events_ = events;
     }
+    /// @brief 当前关注的事件集
+    short Events() const noexcept
+    {
+        return events_;
+    }
     /// @brief 取消全部关注，poll 不再因该 fd 唤醒
     void DisableAll() noexcept
     {
@@ -86,6 +92,11 @@ class Channel : public detail::NonCopyable
     {
         return revents_;
     }
+    /// @brief 写入本次 poll 的结果；由 Reactor::Wait 调用
+    void SetReadyEvents(short revents) noexcept
+    {
+        revents_ = revents;
+    }
     /// @brief 消费掉当前的就绪状态
     ///
     /// 就绪状态只在 Reactor::Wait 时刷新。busy 轮询的调用方不会调用 Wait，
@@ -96,10 +107,7 @@ class Channel : public detail::NonCopyable
     }
 
  private:
-    friend class Reactor;
     Reactor* reactor_ = nullptr;
-    Channel* next_    = nullptr;
-    uint64_t id_      = 0;
     int fd_           = -1;
     short events_     = 0;
     short revents_    = 0;
