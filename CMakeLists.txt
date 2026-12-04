@@ -29,13 +29,6 @@ target_compile_options(shm_ipc PRIVATE -fno-exceptions)
 find_package(Threads REQUIRED)
 target_link_libraries(shm_ipc INTERFACE Threads::Threads)
 
-# 非模板实现拆进 .cc 后，跨编译单元会失去一部分内联。Release 下用 LTO 收回：
-# 实测 batch 吞吐与 header-only 版本持平（3.09M vs 3.03M RPC/s），全量构建只多 0.2s。
-# sanitizer 构建下关闭，避免与 -fsanitize 的链接期插桩冲突。
-if(NOT SHM_IPC_SANITIZE AND CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$")
-    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
-endif()
-
 # --- 传输层基准（RingChannel / 帧层直接读写） ---
 add_executable(bench_socket bench/bench_socket.cpp)
 target_link_libraries(bench_socket PRIVATE shm_ipc)

@@ -16,7 +16,7 @@ make -j$(nproc)
 
 产物包含静态库 `libshm_ipc.a`：`common` / `error` / `reactor` / `acceptor` / `connection` / `detail/fd_exchange` 的非模板实现编译进库；模板部分（`ringbuf.h` / `ring_channel.h` / `frame_reader.h` / `codec.h` / `message_codec.h`）仍为纯头文件，新增 `.cc` 时必须同步加进 `CMakeLists.txt` 的源文件列表（不使用 glob）。
 
-Release 构建默认开启 LTO（`CMAKE_INTERPROCEDURAL_OPTIMIZATION`）：非模板实现拆进 `.cc` 后跨编译单元会失去一部分内联，LTO 把它收回来——实测 batch 吞吐与拆分前的 header-only 版本中位数一致（均为 2.965M RPC/s）。全量构建只多 0.2 s，改动库内 `.cc` 后的增量链接由 1.0 s 变为 2.8 s。sanitizer 构建下自动关闭。
+不要开启 LTO：实测 `CMAKE_INTERPROCEDURAL_OPTIMIZATION=ON` 会让 batch 吞吐从 3.03M 降到 2.90M RPC/s（−4.3%），而拆分本身并不需要它。拆分的代价见下。
 
 Produces: `reactor_echo_server`, `reactor_echo_client`, `bench_reactor_server`, `bench_reactor_echo`, `bench_decoded_server`, `bench_shm`, `bench_socket`, `bench_batch`, `bench_codec`, and the `test_*` targets listed below. `./build.sh --test` configures, builds and runs the whole suite.
 
