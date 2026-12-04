@@ -100,7 +100,7 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - 数据面批量收割 — `TryReceiveBatch` 一次 `Peek` 整段连续快照、内联解析 `MsgHeader`、循环填充调用方数组、**一次** `CommitRead`；批量上限由调用方的数组容量决定
 - 控制面是 readiness 模型 — `Reactor::Wait` 只把 revents 写回各 `Channel`，不调用任何用户代码；没有回调、没有完成队列、没有操作对象，因此也不需要引用计数与"恰好一次完成"的收尾路径
 - 非阻塞发送快路径 — `TrySend`/`TrySendMessages` 直接 Reserve + Encode 写入 ring；`kWouldBlock` 时发布已完成的完整前缀，`committed` 给出前缀长度，已发布消息不可重发
-- 零拷贝写 — `ReserveSend` 在写环预留整帧并写入帧头，调用方直接填充 payload，`CommitSend` 提交并发布；省掉"调用方缓冲区 → 环"的一趟遍历（1–64 KiB 实测省 15–31%），数据已在内存里时与 `TrySend` 无差别。预留期间独占写位置，其他发送接口返回 `kWouldBlock`
+- 零拷贝写 — `ReserveSend` 在写环预留整帧并写入帧头，调用方直接填充 payload，`CommitSend` 提交并发布；省掉"调用方缓冲区 → 环"的一趟遍历；实测 1 KiB 无提升（数据整块在 L1 里），8 KiB 省 8%、64 KiB 省 16%（超出 L1 后多一趟要付带宽代价）。数据已在内存里、仍需 memcpy 进预留空间时与 `TrySend` 无差别。预留期间独占写位置，其他发送接口返回 `kWouldBlock`
 - 公共 API 不抛显式异常 — 失败返回 `shm::ErrorCode`（`error.hpp`），系统调用 errno 通过可选的 `int* sys_errno` 出参返回；对象生产接口统一用出参（`CreateRingChannel`/`StartBatch`/`CreateMemfd`/`CreateEventfd`/`ListenUnixSocket`/`ConnectUnixSocket`/`FdExchange::Send`/`Receive`）
 - `UriToPath` 返回 `std::string_view` — 握手路径不再分配 `std::string`；`Endpoint` 把路径存在栈上 `sockaddr_un::sun_path`，`Acceptor::CleanupPath` 直接 unlink 该缓冲
 - Channel 是侵入式注册对象 — 移动 `Connection` 会自动从 Reactor 注销，放入会扩容移动元素的容器（`std::vector`）后必须重新 `Attach`；用 `std::deque` 可避免移动
