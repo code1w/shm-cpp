@@ -11,14 +11,14 @@
 ┌─────────────────────────────────────────────────────────┐
 │     应用层 (shm::Connection / Acceptor / Reactor)      │
 ├─────────────────────────────────────────────────────────┤
-│   编解码层 (codec.hpp / frame_reader.h)                 │
+│   编解码层 (codec.h / frame_reader.h)                 │
 │   Send / FrameReader                                        │
 ├─────────────────────────────────────────────────────────┤
 │         通道层 (ring_channel.h)  RingChannel<Cap>       │
 ├──────────────┬──────────────────────┬───────────────────┤
 │  无锁字节环   │   匿名共享内存        │  fd 传递与通知    │
-│  ringbuf.hpp │  CreateMemfd/MmapRgn │  SCM_RIGHTS/efd   │
-│              │  common.hpp          │  common.hpp       │
+│  ringbuf.h │  CreateMemfd/MmapRgn │  SCM_RIGHTS/efd   │
+│              │  common.h          │  common.h       │
 └──────────────┴──────────────────────┴───────────────────┘
 ```
 
@@ -54,7 +54,7 @@
 ### 2.2 实现
 
 ```cpp
-// common.hpp
+// common.h
 [[nodiscard]]
 inline ErrorCode CreateMemfd(const char *name, std::size_t size,
                              UniqueFd *out, int *sys_errno = nullptr) noexcept
@@ -125,7 +125,7 @@ inline ErrorCode CreateMemfd(const char *name, std::size_t size,
 `MmapRegion` 是默认可构造的 RAII 类，映射通过 `Map()` / `MapMirrored()` 建立，二者都返回 `ErrorCode`：
 
 ```cpp
-// common.hpp
+// common.h
 class MmapRegion
 {
 public:
@@ -562,7 +562,7 @@ fd 表:                              fd 表:
 ```
 
 ```cpp
-// detail/fd_exchange.hpp
+// detail/fd_exchange.h
 class FdExchange {
  public:
     void reset() noexcept;                       // 两条记录之间复位

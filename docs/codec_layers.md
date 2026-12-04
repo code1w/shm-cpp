@@ -12,21 +12,21 @@
                        │ Connection / Send 使用 PodMessageCodec<T> / ProtobufMessageCodec<T>
                        ▼
 ┌─────────────────────────────────────────────────────┐
-│  类型编解码层（message_codec.hpp）                    │
+│  类型编解码层（message_codec.h）                    │
 │  职责：序列化具体类型，写入类型标识 + 数据体           │
 │  产出：payload 字节流                                │
 └──────────────────────┬──────────────────────────────┘
                        │ 调用 EncodeFrame / Send / Connection::TrySendMessage
                        ▼
 ┌─────────────────────────────────────────────────────┐
-│  帧层（codec.hpp / frame_reader.hpp）                │
+│  帧层（codec.h / frame_reader.h）                │
 │  职责：管理 MsgHeader（len + seq），帧的边界划分       │
 │  产出：[MsgHeader 8B][payload NB] 完整帧             │
 └──────────────────────┬──────────────────────────────┘
                        │ 调用 BatchWriter.TryWrite / Peek+CommitRead
                        ▼
 ┌─────────────────────────────────────────────────────┐
-│  传输层（ringbuf.hpp / ring_channel.hpp）             │
+│  传输层（ringbuf.h / ring_channel.h）             │
 │  职责：原始字节流的写入/读取，环回绕处理，通知对端      │
 │  产出：字节流进入共享内存                              │
 └─────────────────────────────────────────────────────┘
@@ -34,7 +34,7 @@
 
 ## 各层详解
 
-### 传输层：ringbuf.hpp / ring_channel.hpp
+### 传输层：ringbuf.h / ring_channel.h
 
 **职责**：提供无锁 SPSC 字节流通道。不理解消息格式，只搬运字节。
 
@@ -56,7 +56,7 @@
 
 ---
 
-### 帧层：codec.hpp + frame_reader.hpp
+### 帧层：codec.h + frame_reader.h
 
 **职责**：在字节流上划分消息边界。负责 `MsgHeader` 的写入和解析。
 
@@ -70,7 +70,7 @@
 └──────────────────┴────────────────────────────────┘
 ```
 
-**写入侧 API**（codec.hpp）：
+**写入侧 API**（codec.h）：
 
 ```cpp
 // 缓冲区编码：写 MsgHeader + 单块 payload，返回帧长（0 = 失败）
@@ -82,7 +82,7 @@ int Send(ch, payload, payload_len, seq);
 
 上层只需告诉帧层 payload 指针、长度和 seq。MsgHeader 的构造完全由帧层负责。
 
-**读取侧**（frame_reader.hpp）：
+**读取侧**（frame_reader.h）：
 
 ```cpp
 // 从 ring 字节流中提取一个完整帧，返回 payload 指针
@@ -95,7 +95,7 @@ FrameReader 通过 `Peek` 窥探 ring 中的数据，解析 MsgHeader 确定帧�
 
 ---
 
-### 类型编解码层：message_codec.hpp
+### 类型编解码层：message_codec.h
 
 **职责**：将具体类型序列化为 payload 字节、从 payload 反序列化回对象。定义 payload 的内部格式。codec 是一个编译期概念（`EncodedSize` / `Encode` / `Decode` 三个 noexcept 成员），`Connection` 的 `TrySend(const T&)` 以模板参数接收任意满足该概念的 codec，没有虚调用。
 
@@ -165,7 +165,7 @@ Connection::TryReceiveBatch(views, max, count*)
   └─ CommitRead(已消费字节数)                  ← 一次发布读游标
 ```
 
-裸通道使用者走 `codec.hpp::Send` + `frame_reader.hpp::FrameReader::TryRecv`：FrameReader 通过 `Peek` 窥探 ring，解析 MsgHeader 确定帧长，不跨环尾时直接返回 ring 内部指针（零拷贝），跨环尾时拷贝到内部缓冲区。
+裸通道使用者走 `codec.h::Send` + `frame_reader.h::FrameReader::TryRecv`：FrameReader 通过 `Peek` 窥探 ring，解析 MsgHeader 确定帧长，不跨环尾时直接返回 ring 内部指针（零拷贝），跨环尾时拷贝到内部缓冲区。
 
 ## 文件与层次对应
 

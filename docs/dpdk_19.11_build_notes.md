@@ -161,5 +161,5 @@ timeout 8 ./build/app/testpmd \
   后续要玩真实网卡需要：升级内核或换台机器（vfio-pci 在 3.10 上太老）、
   配置大页、root 权限绑卡。那是"第 3 步"的事
 - 19.11 是最后支持 3.10 内核的 LTS；学习 API 够用，生产勿用（已 EOL）
-- 要进阶读源码的话，推荐顺序：`lib/ring`（对照本项目的 ringbuf.hpp）→
+- 要进阶读源码的话，推荐顺序：`lib/ring`（对照本项目的 ringbuf.h）→
   `lib/mbuf` + `lib/mempool` → `drivers/net/pcap`（最简单的 PMD 实现）
