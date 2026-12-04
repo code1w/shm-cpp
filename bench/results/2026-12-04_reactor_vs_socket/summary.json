@@ -4,31 +4,34 @@
  "server_cpu": 9,
  "client_cpu": 13,
  "socket_1024b": {
-  "rpc_s": 437103,
+  "rounds": 50000,
+  "total_us": 437103,
+  "rpc_s": 114391,
   "rtt_ns": 8742,
   "mbps_bidir": 223.42
  },
  "readiness_batch1": {
-  "rpc_s": 1018177,
+  "rpc_s": 1016667,
   "p50_ns": 728,
-  "p99_ns": 1024
+  "p99_ns": 1040
  },
  "readiness_batch64": {
-  "rpc_s": 2954189,
+  "rpc_s": 2953023,
   "p50_ns": 8064,
-  "p99_ns": 15744
+  "p99_ns": 15360
  },
  "async_baseline_batch1": {
-  "rpc_s": 957596,
-  "p50_ns": 928,
+  "rpc_s": 950045,
+  "p50_ns": 936,
   "p99_ns": 1536
  },
  "async_baseline_batch64": {
-  "rpc_s": 2961061,
-  "p50_ns": 7232,
-  "p99_ns": 13696
+  "rpc_s": 3020947,
+  "p50_ns": 7104,
+  "p99_ns": 13184
  },
- "speedup_vs_socket": 2.3303,
- "throughput_change_batch1": 1.0632,
- "throughput_change_batch64": 0.9977
+ "speedup_vs_socket": 8.88,
+ "throughput_change_batch1": 1.0702,
+ "throughput_change_batch64": 0.9775,
+ "note": "bench_socket \u7b2c\u4e09\u5217\u662f total_us\uff0cRPC/s = rounds/total_us*1e6"
 }

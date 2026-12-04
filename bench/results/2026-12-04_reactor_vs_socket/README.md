@@ -1,31 +1,33 @@
 # readiness 接口 vs Unix socket（2026-12-04）
 
-控制面已从 Asio 风格的 completion 模型改为 readiness 模型（`IoContext` 删除）。本目录是该改动后的首次完整测量：SHM 一律使用 busy 轮询（`bench_reactor_server PATH 1` + `bench_reactor_echo PATH 1 ...`），对照组为裸 `bench_socket`。负载为 1024 B 消息的串行 ping-pong 与随机 batch，服务端 `taskset -c 9`、客户端 `taskset -c 13`，每种配置 3 轮取中位数。
+控制面已从 Asio 风格的 completion 模型改为 readiness 模型（`IoContext` 删除）。本目录是该改动后的首次完整测量：SHM 一律使用 busy 轮询（`bench_reactor_server PATH 1` + `bench_reactor_echo PATH 1 ...`），对照组为裸 `bench_socket`。负载为 1024 B 消息，服务端 `taskset -c 9`、客户端 `taskset -c 13`，每种配置 3 轮取中位数。
 
 ## 与 Unix socket 对比（1024 B 串行 ping-pong）
 
 | 指标 | Unix socket | SHM | 变化 |
 |---|---:|---:|---:|
-| RPC/s（往返/s） | 437,103 | 1,018,177 | ×2.33 |
+| RPC/s（往返/s） | 114,391 | 1,016,667 | **×8.9** |
 | 平均 RTT | 8.74 µs | 0.73 µs | −91.7% |
-| 双向吞吐 | 223 MiB/s | 2,036 MiB/s | ×9.1 |
+| 双向吞吐 | 223 MiB/s | 1,986 MiB/s | ×8.9 |
 
-socket 的 RPC/s 列取 `bench_socket` 输出的第三个字段；SHM 的吞吐按 1024 B 消息体 × RPC/s × 2 计算。
+`bench_socket` 的输出列依次是 `msg_size / rounds / total_us / avg_rtt_ns / throughput_MB/s`，RPC/s 需用 `rounds ÷ total_us × 1e6` 换算（50000 ÷ 437103 × 1e6 ≈ 114,391），不能直接取第三列。
 
 ## 与删除前的异步接口对比（同会话交替 3 轮）
 
 | 配置 | 旧（IoContext） | 新（readiness） | 变化 |
 |---|---:|---:|---:|
-| batch=1 RPC/s | 957,596 | 1,018,177 | **+6.3%** |
-| batch=1 P50 / P99 | 928 / 1,536 ns | 728 / 1,024 ns | −21.6% / −33.3% |
-| batch 1–64 RPC/s | 2,961,062 | 2,954,189 | −0.2%（持平） |
-| batch 1–64 P50 / P99 | 7,232 / 13,696 ns | 8,064 / 15,744 ns | +11.5% / +15.0% |
+| batch=1 RPC/s | 950,045 | 1,016,667 | **+7.0%** |
+| batch=1 P50 / P99 | 936 / 1,536 ns | 728 / 1,040 ns | −22.2% / −32.3% |
+| batch 1–64 RPC/s | 3,020,947 | 2,953,023 | −2.2%（持平） |
+| batch 1–64 P50 / P99 | 7,104 / 13,184 ns | 8,064 / 15,360 ns | +13.5% / +16.5% |
 
-batch=1 提升来自去掉的完成队列与操作对象：每次往返不再有 operation 构造/析构、引用计数与完成排队。batch 1–64 的吞吐持平，单条消息延迟略高是因为新实现先把整批填入调用方数组再由调用方处理，而旧实现是在收割循环内逐条投递。
+- **batch=1 两项指标都是新版本更快**：延迟单位是纳秒，越小越快；RPC/s 同时升高，两个指标同向。
+- **batch 1–64 的单条消息延迟确实更高**，其中相当一部分来自测量位置：新实现先把整批填入调用方数组再由调用方处理，基准在处理时才取时间戳；旧实现在收割循环内逐条投递并立即取时间戳。把单次收割上限从 256 降到 8（时间戳更靠近真实到达时刻）后，同一负载的 P50 从 8,064 降到 7,552 ns、P99 从 15,360 降到 13,568 ns，吞吐 2,915,018 RPC/s。剩余约 +6% 是数组间接层与每次收割多一次 Peek 的真实开销。
+- batch=1 的提升来自去掉的完成队列与操作对象：每次往返不再有 operation 构造/析构、引用计数与完成排队。
 
 ## 文件
 
-- `ab_old_vs_new.txt` — 新旧实现交替 3 轮的原始 JSON。
+- `ab_old_vs_new.txt` — 新旧实现交替 3 轮的原始 JSON（`prefix_*` 字段是 batch 前缀校验，可忽略）。
 - `socket_unix_3runs.txt` — `bench_socket` 3 轮输出（1024 B 档）。
 - `environment.txt` — 环境与构建信息。
 

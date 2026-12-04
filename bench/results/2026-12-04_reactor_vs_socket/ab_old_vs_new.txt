@@ -1,0 +1,12 @@
+OLD-B1  {"rpc_s":950045.022,"messages":9500451,"seconds":10.000000819,"p50_ns":936,"p99_ns":1552,"samples":147886,"batch_mean":1.000000,"prefix_count":256,"prefix_hash":17688411948589996069}
+NEW-B1  {"rpc_s":1000339.176,"messages":10003392,"seconds":10.000000,"p50_ns":752,"p99_ns":1072,"samples":155678,"batch_mean":1.000000,"prefix_count":256,"prefix_hash":17688411948589996069}
+OLD-B64 {"rpc_s":2965498.336,"messages":29654992,"seconds":10.000002915,"p50_ns":7232,"p99_ns":13440,"samples":462976,"batch_mean":32.490824,"prefix_count":256,"prefix_hash":15474383629961914889}
+NEW-B64 {"rpc_s":2954108.147,"messages":29541088,"seconds":10.000002,"p50_ns":8064,"p99_ns":15360,"samples":461239,"batch_mean":32.491298,"prefix_count":256,"prefix_hash":15474383629961914889}
+OLD-B1  {"rpc_s":965951.312,"messages":9659514,"seconds":10.000000909,"p50_ns":920,"p99_ns":1520,"samples":150377,"batch_mean":1.000000,"prefix_count":256,"prefix_hash":17688411948589996069}
+NEW-B1  {"rpc_s":1027657.671,"messages":10276577,"seconds":10.000000,"p50_ns":712,"p99_ns":1008,"samples":159998,"batch_mean":1.000000,"prefix_count":256,"prefix_hash":17688411948589996069}
+OLD-B64 {"rpc_s":3020947.186,"messages":30209492,"seconds":10.000006667,"p50_ns":7104,"p99_ns":13184,"samples":471481,"batch_mean":32.492898,"prefix_count":256,"prefix_hash":15474383629961914889}
+NEW-B64 {"rpc_s":2953023.203,"messages":29530261,"seconds":10.000010,"p50_ns":8064,"p99_ns":15360,"samples":461068,"batch_mean":32.491254,"prefix_count":256,"prefix_hash":15474383629961914889}
+OLD-B1  {"rpc_s":944730.136,"messages":9447302,"seconds":10.000000675,"p50_ns":936,"p99_ns":1536,"samples":147072,"batch_mean":1.000000,"prefix_count":256,"prefix_hash":17688411948589996069}
+NEW-B1  {"rpc_s":1016667.917,"messages":10166680,"seconds":10.000001,"p50_ns":728,"p99_ns":1040,"samples":158297,"batch_mean":1.000000,"prefix_count":256,"prefix_hash":17688411948589996069}
+OLD-B64 {"rpc_s":3044702.821,"messages":30447050,"seconds":10.000007158,"p50_ns":7040,"p99_ns":12928,"samples":475163,"batch_mean":32.494877,"prefix_count":256,"prefix_hash":15474383629961914889}
+NEW-B64 {"rpc_s":2892091.754,"messages":28920944,"seconds":10.000009,"p50_ns":8128,"p99_ns":15744,"samples":451550,"batch_mean":32.492486,"prefix_count":256,"prefix_hash":15474383629961914889}
