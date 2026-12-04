@@ -14,7 +14,6 @@ struct MsgHeader
 
 inline constexpr uint32_t kMsgHeaderSize = sizeof(MsgHeader);
 
-
 /**
  * @brief 类型标签特化模板，用户通过 SHM_IPC_REGISTER_POD 注册
  */

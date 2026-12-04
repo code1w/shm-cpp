@@ -467,7 +467,8 @@ class RingChannel
         // 两端 Capacity 不一致或对端发送 0 字节/被截断的 memfd 时，
         // 按本地 Ring::kShmSize 映射并在环尾读写会越过文件尾（SIGBUS）
         // 或越过本地映射（SIGSEGV）。
-        struct stat st{};
+        struct stat st
+        {};
         if (::fstat(read_memfd_.Get(), &st) != 0)
         {
             if (sys_errno)
@@ -494,10 +495,10 @@ class RingChannel
         return ErrorCode::kOk;
     }
 
-    UniqueFd write_memfd_;     ///< 写环对应的 memfd
-    MmapRegion write_region_;  ///< 写环的 mmap 映射区域
-    UniqueFd read_memfd_;      ///< 读环对应的 memfd
-    MmapRegion read_region_;   ///< 读环的 mmap 映射区域
+    UniqueFd write_memfd_;      ///< 写环对应的 memfd
+    MmapRegion write_region_;   ///< 写环的 mmap 映射区域
+    UniqueFd read_memfd_;       ///< 读环对应的 memfd
+    MmapRegion read_region_;    ///< 读环的 mmap 映射区域
     UniqueFd notify_write_fd_;  ///< 写入此通知 eventfd 以唤醒对端
     UniqueFd notify_read_fd_;   ///< 对端写入此通知 eventfd 以唤醒自身
 };

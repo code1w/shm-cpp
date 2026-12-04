@@ -279,7 +279,6 @@ enum class FdTag : uint32_t
 // 辅助函数
 // ---------------------------------------------------------------------------
 
-
 namespace detail {
 
 // 所有 fd 交换共用同一个 steady_clock 截止时间；EINTR/短读不重置预算。
@@ -327,11 +326,7 @@ ErrorCode TakeRightsFd(const msghdr& msg, UniqueFd* owned) noexcept;
 
 }  // namespace detail
 
-namespace detail {
-
-
-}  // namespace detail
-
+namespace detail {}  // namespace detail
 
 /**
  * @brief 创建匿名 memfd 并 ftruncate 到指定大小
@@ -387,8 +382,7 @@ bool CopyUnixPath(std::string_view path, char* buf, std::size_t buf_size) noexce
  * @param sys_errno  可选：失败时的 errno
  */
 [[nodiscard]]
-ErrorCode ListenUnixSocket(std::string_view path, UniqueFd* out, int backlog = 16,
-                                  int* sys_errno = nullptr) noexcept;
+ErrorCode ListenUnixSocket(std::string_view path, UniqueFd* out, int backlog = 16, int* sys_errno = nullptr) noexcept;
 
 /**
  * @brief 连接到指定路径的 Unix domain socket
@@ -399,7 +393,7 @@ ErrorCode ListenUnixSocket(std::string_view path, UniqueFd* out, int backlog = 1
  */
 [[nodiscard]]
 ErrorCode ConnectUnixSocket(std::string_view path, UniqueFd* out, int* sys_errno = nullptr,
-                                   const detail::IoDeadline* shared_deadline = nullptr) noexcept;
+                            const detail::IoDeadline* shared_deadline = nullptr) noexcept;
 }  // namespace shm
 
 #endif  // SHM_IPC_COMMON_H_

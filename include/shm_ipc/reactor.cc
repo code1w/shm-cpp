@@ -76,7 +76,7 @@ ErrorCode Reactor::Snapshot() noexcept
     if (capacity_ < size_)
     {
         const auto capacity = size_ + size_ / 2 + 4;
-        auto* fds = new (std::nothrow) pollfd[capacity];
+        auto* fds           = new (std::nothrow) pollfd[capacity];
         if (!fds)
             return ErrorCode::kNoMemory;
         auto* ids = new (std::nothrow) uint64_t[capacity];
@@ -109,7 +109,11 @@ Channel* Reactor::Find(uint64_t id) const noexcept
 }
 
 Channel::Channel(Channel&& other) noexcept
-    : reactor_(other.reactor_), next_(other.next_), id_(other.id_), fd_(other.fd_), events_(other.events_),
+    : reactor_(other.reactor_),
+      next_(other.next_),
+      id_(other.id_),
+      fd_(other.fd_),
+      events_(other.events_),
       revents_(other.revents_)
 {
     // 已注册的 channel 不能原样搬走：先注销，由调用方决定是否重新注册。

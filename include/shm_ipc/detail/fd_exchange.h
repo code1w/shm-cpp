@@ -24,6 +24,7 @@ class FdExchange
     [[nodiscard]]
     ErrorCode Receive(int socket, FdTag expected, UniqueFd* out, int* sys_errno = nullptr,
                       const IoDeadline* deadline = nullptr) noexcept;
+
  private:
     // SCM_RIGHTS rides on the first byte; the remaining bytes are plain sends.
     // Ancillary data is accepted on every fragment, so a malicious second

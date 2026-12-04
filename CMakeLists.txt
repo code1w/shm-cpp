@@ -20,6 +20,7 @@ add_library(shm_ipc STATIC
     include/shm_ipc/error.cc
     include/shm_ipc/reactor.cc
     include/shm_ipc/acceptor.cc
+    include/shm_ipc/connection.cc
     include/shm_ipc/detail/fd_exchange.cc)
 target_include_directories(shm_ipc PUBLIC include/)
 # 库本身不使用异常；各使用方按需自行设置

@@ -217,8 +217,7 @@ bool CopyUnixPath(std::string_view path, char* buf, std::size_t buf_size) noexce
  * @param sys_errno  可选：失败时的 errno
  */
 [[nodiscard]]
-ErrorCode ListenUnixSocket(std::string_view path, UniqueFd* out, int backlog,
-                                  int* sys_errno) noexcept
+ErrorCode ListenUnixSocket(std::string_view path, UniqueFd* out, int backlog, int* sys_errno) noexcept
 {
     if (!out)
     {
@@ -287,7 +286,7 @@ ErrorCode ListenUnixSocket(std::string_view path, UniqueFd* out, int backlog,
  */
 [[nodiscard]]
 ErrorCode ConnectUnixSocket(std::string_view path, UniqueFd* out, int* sys_errno,
-                                   const detail::IoDeadline* shared_deadline) noexcept
+                            const detail::IoDeadline* shared_deadline) noexcept
 {
     if (!out)
     {

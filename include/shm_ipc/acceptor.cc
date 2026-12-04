@@ -78,8 +78,7 @@ ErrorCode Acceptor::TryAccept(Connection* peer, ConnectionOptions options) noexc
     }
     UniqueFd accepted(fd);
     peer->Close();
-    const auto ec =
-        peer->BeginHandshake(std::move(accepted), ChannelRole::kServer, options.handshake_timeout, false);
+    const auto ec = peer->BeginHandshake(std::move(accepted), ChannelRole::kServer, options.handshake_timeout, false);
     if (ec != ErrorCode::kOk)
         peer->Close(ec);
     else if (reactor_)
