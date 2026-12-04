@@ -1,0 +1,6 @@
+{"rpc_s":1018048.143,"messages":10180482,"seconds":10.000001,"p50_ns":736,"p99_ns":1016,"samples":158512,"batch_mean":1.000000,"prefix_count":256,"prefix_hash":17688411948589996069}
+{"rpc_s":2907744.665,"messages":29077494,"seconds":10.000016,"p50_ns":8128,"p99_ns":16128,"samples":453959,"batch_mean":32.491035,"prefix_count":256,"prefix_hash":15474383629961914889}
+{"rpc_s":1002025.671,"messages":10020257,"seconds":10.000000,"p50_ns":752,"p99_ns":1040,"samples":155947,"batch_mean":1.000000,"prefix_count":256,"prefix_hash":17688411948589996069}
+{"rpc_s":2843901.359,"messages":28439023,"seconds":10.000003,"p50_ns":8320,"p99_ns":16640,"samples":443993,"batch_mean":32.495056,"prefix_count":256,"prefix_hash":15474383629961914889}
+{"rpc_s":1012472.498,"messages":10124725,"seconds":10.000000,"p50_ns":728,"p99_ns":1016,"samples":157638,"batch_mean":1.000000,"prefix_count":256,"prefix_hash":17688411948589996069}
+{"rpc_s":2773184.490,"messages":27731888,"seconds":10.000016,"p50_ns":8576,"p99_ns":16896,"samples":432862,"batch_mean":32.503728,"prefix_count":256,"prefix_hash":15474383629961914889}

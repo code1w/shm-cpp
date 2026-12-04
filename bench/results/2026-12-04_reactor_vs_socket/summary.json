@@ -33,5 +33,18 @@
  "speedup_vs_socket": 8.88,
  "throughput_change_batch1": 1.0702,
  "throughput_change_batch64": 0.9775,
- "note": "bench_socket \u7b2c\u4e09\u5217\u662f total_us\uff0cRPC/s = rounds/total_us*1e6"
+ "note": "bench_socket \u7b2c\u4e09\u5217\u662f total_us\uff0cRPC/s = rounds/total_us*1e6",
+ "after_split_batch1": {
+  "rpc_s": 1012472,
+  "p50_ns": 736,
+  "p99_ns": 1016
+ },
+ "after_split_batch64": {
+  "rpc_s": 2843901,
+  "p50_ns": 8320,
+  "p99_ns": 16640
+ },
+ "split_throughput_change_batch1": 0.9959,
+ "split_throughput_change_batch64": 0.9626,
+ "lto_note": "LTO \u8ba9 batch \u541e\u5410\u4e0b\u964d 4.3%\uff0c\u4e0d\u8981\u5f00\u542f\uff1b\u62c6\u5206\u672c\u8eab\u4e0e LTO \u65e0\u5173"
 }

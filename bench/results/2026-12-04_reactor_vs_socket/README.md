@@ -2,6 +2,23 @@
 
 控制面为 readiness 模型。本目录是该接口下的首次完整测量：SHM 一律使用 busy 轮询（`bench_reactor_server PATH 1` + `bench_reactor_echo PATH 1 ...`），对照组为裸 `bench_socket`。负载为 1024 B 消息，服务端 `taskset -c 9`、客户端 `taskset -c 13`，每种配置 3 轮取中位数。
 
+## 拆分为 .h / .cc 之后的数字（当前代码）
+
+非模板实现拆进 `.cc`、库改为静态库之后重测（同机同绑核，含预热轮，3 轮中位数）：
+
+| 配置 | RPC/s | 每条消息 RTT P50 / P99 |
+|---|---:|---|
+| batch=1 | 1,012,472 | 736 / 1,016 ns |
+| batch 1–64 | 2,843,901 | 8,320 / 16,640 ns |
+
+相对拆分前的 header-only 版本：batch=1 持平（区间重叠），batch 1–64 低约 4%
+（交替 4 轮：3,017–3,059k vs 2,875–2,943k，区间不重叠）。已排除的原因包括热路径
+被移出头文件、静态库里存在热路径符号副本、LTO；硬件计数器（指令数、分支预测
+失败率、L1/LLC 缺失）两版几乎一致，剩余差异归因于代码布局。
+
+**不要开启 LTO**：三方对比显示 LTO 本身让 batch 吞吐从 3.03M 降到 2.90M（−4.3%），
+而拆分与 LTO 无关（header-only+LTO 2.900M ≈ 静态库+LTO 2.895M）。
+
 ## 与 Unix socket 对比（1024 B 串行 ping-pong）
 
 | 指标 | Unix socket | SHM | 变化 |
@@ -12,7 +29,7 @@
 
 `bench_socket` 的输出列依次是 `msg_size / rounds / total_us / avg_rtt_ns / throughput_MB/s`，RPC/s 需用 `rounds ÷ total_us × 1e6` 换算（50000 ÷ 437103 × 1e6 ≈ 114,391），不能直接取第三列。
 
-## 与删除前的异步接口对比（同会话交替 3 轮）
+## 拆分前的数字（header-only，2026-12-04 早些时候）
 
 | 配置 | 旧（completion 模型） | 新（readiness） | 变化 |
 |---|---:|---:|---:|
@@ -27,7 +44,8 @@
 
 ## 文件
 
-- `ab_old_vs_new.txt` — 新旧实现交替 3 轮的原始 JSON（`prefix_*` 字段是 batch 前缀校验，可忽略）。
+- `ab_old_vs_new.txt` — 与删除前的 completion 模型实现交替 3 轮的原始 JSON（`prefix_*` 字段是 batch 前缀校验，可忽略）。
+- `shm_after_split_3runs.jsonl` — 拆分为 .h/.cc 之后的 3 轮原始 JSON。
 - `socket_unix_3runs.txt` — `bench_socket` 3 轮输出（1024 B 档）。
 - `environment.txt` — 环境与构建信息。
 

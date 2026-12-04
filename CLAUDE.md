@@ -16,7 +16,9 @@ make -j$(nproc)
 
 产物包含静态库 `libshm_ipc.a`：`common` / `error` / `reactor` / `acceptor` / `connection` / `detail/fd_exchange` 的非模板实现编译进库；模板部分（`ringbuf.h` / `ring_channel.h` / `frame_reader.h` / `codec.h` / `message_codec.h`）仍为纯头文件，新增 `.cc` 时必须同步加进 `CMakeLists.txt` 的源文件列表（不使用 glob）。
 
-不要开启 LTO：实测 `CMAKE_INTERPROCEDURAL_OPTIMIZATION=ON` 会让 batch 吞吐从 3.03M 降到 2.90M RPC/s（−4.3%），而拆分本身并不需要它。拆分的代价见下。
+拆分的实测代价：batch=1 持平，batch 1–64 吞吐比 header-only 低约 4%（交替 4 轮区间不重叠）。已排除热路径被移出头文件、静态库存在热路径符号副本、LTO 三种解释；硬件计数器两版几乎一致，差异归因于代码布局。热路径函数（`TryReceiveBatch` / `Publish` / `ReserveSend` / `CheckPeer` / `ArmWait`）必须留在头文件，否则会再叠加一次真实的调用开销。
+
+不要开启 LTO：实测 `CMAKE_INTERPROCEDURAL_OPTIMIZATION=ON` 会让 batch 吞吐从 3.03M 降到 2.90M RPC/s（−4.3%），而它与拆分无关（header-only+LTO 2.900M ≈ 静态库+LTO 2.895M）。
 
 Produces: `reactor_echo_server`, `reactor_echo_client`, `bench_reactor_server`, `bench_reactor_echo`, `bench_decoded_server`, `bench_shm`, `bench_socket`, `bench_batch`, `bench_codec`, and the `test_*` targets listed below. `./build.sh --test` configures, builds and runs the whole suite.
 
