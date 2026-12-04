@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-shm-cpp is a high-performance Linux IPC library using lock-free SPSC byte ring buffers over shared memory. It provides zero-copy message passing for variable-length messages (1B to ~4MB) through a readiness-based API (`Reactor` / `Acceptor` / `Connection`): the reactor reports which fds are ready, the caller decides what to do — no callbacks, no completion queue. Header-only, C++17, Linux-only.
+shm-cpp is a high-performance Linux IPC library using lock-free SPSC byte ring buffers over shared memory. It provides zero-copy message passing for variable-length messages (1B to ~4MB) through a readiness-based API (`Reactor` / `Acceptor` / `Connection`): the reactor reports which fds are ready, the caller decides what to do — no callbacks, no completion queue. Non-template code is compiled into a static library; template code stays header-only. C++17, Linux-only.
 
 ## Build
 
@@ -13,6 +13,8 @@ mkdir build && cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release
 make -j$(nproc)
 ```
+
+产物包含静态库 `libshm_ipc.a`：`common` / `error` / `reactor` / `acceptor` / `connection` / `detail/fd_exchange` 的非模板实现编译进库；模板部分（`ringbuf.h` / `ring_channel.h` / `frame_reader.h` / `codec.h` / `message_codec.h`）仍为纯头文件，新增 `.cc` 时必须同步加进 `CMakeLists.txt` 的源文件列表（不使用 glob）。
 
 Produces: `reactor_echo_server`, `reactor_echo_client`, `bench_reactor_server`, `bench_reactor_echo`, `bench_decoded_server`, `bench_shm`, `bench_socket`, `bench_batch`, `bench_codec`, and the `test_*` targets listed below. `./build.sh --test` configures, builds and runs the whole suite.
 
@@ -50,19 +52,20 @@ Benchmark memo (2026-12-01): do not measure or report SHM eventfd any more. SHM 
 
 ```
 include/shm_ipc/
-  reactor.hpp         — readiness 多路复用：Channel（fd + events + revents）+ Reactor（Wait 不调用用户代码）
-  acceptor.hpp        — 监听 Unix socket，TryAccept 非阻塞握手（ConnectionOptions::handshake_timeout）
-  connection.hpp      — 可移动连接：Connect / TryReceive[Batch] / TrySend[Messages] / ReserveSend+CommitSend / Progress / Attach
-  endpoint.hpp        — Unix socket 路径（拒绝嵌入 NUL / 过长路径）
-  message_codec.hpp   — PodMessageCodec<T> / ProtobufMessageCodec<T>（编译期 codec 概念：EncodedSize / Encode / Decode）
-  buffer.hpp          — ConstBuffer / MutableBuffer / MessageView
-  detail/             — FdExchange（非阻塞 SCM_RIGHTS）、ChannelAccess（环与 fd 访问）、NonCopyable
-  error.hpp           — 统一错误码 ErrorCode + errno 归类（公共 API 不抛显式异常）
-  ringbuf.hpp         — Lock-free SPSC byte ring buffer (template, all static methods on raw shm pointer)
-  common.hpp          — RAII wrappers (UniqueFd, MmapRegion), fd passing (SCM_RIGHTS), memfd/eventfd creation
-  ring_channel.hpp    — Bidirectional channel: two RingBufs + memfd creation + fd exchange handshake + eventfd notify
-  codec.hpp           — Frame layer: [MsgHeader 8B][payload] Encode/Decode + Send (StartBatch → TryWrite×2 → Flush)
-  frame_reader.hpp    — FrameReader: zero-copy stateful stream frame extractor (Peek + CommitRead)
+  reactor.h / .cc   — readiness 多路复用：Channel（fd + events + revents）+ Reactor（Wait 不调用用户代码）
+  acceptor.h / .cc  — 监听 Unix socket，TryAccept 非阻塞握手（ConnectionOptions::handshake_timeout）
+  connection.h / .cc — 可移动连接：Connect / TryReceive[Batch] / TrySend[Messages] / ReserveSend+CommitSend / Progress / Attach
+                        （数据面在 .h 里 inline，握手与生命周期在 .cc）
+  endpoint.h        — Unix socket 路径（拒绝嵌入 NUL / 过长路径）
+  message_codec.h   — PodMessageCodec<T> / ProtobufMessageCodec<T>（编译期 codec 概念：EncodedSize / Encode / Decode）
+  buffer.h          — ConstBuffer / MutableBuffer / MessageView
+  detail/             — FdExchange（非阻塞 SCM_RIGHTS，含 .cc）、ChannelAccess（环与 fd 访问）、NonCopyable
+  error.h / .cc     — 统一错误码 ErrorCode + errno 归类（公共 API 不抛显式异常）
+  ringbuf.h         — Lock-free SPSC byte ring buffer (template, all static methods on raw shm pointer)
+  common.h / .cc    — RAII wrappers (UniqueFd, MmapRegion), fd passing (SCM_RIGHTS), memfd/eventfd creation
+  ring_channel.h    — Bidirectional channel: two RingBufs + memfd creation + fd exchange handshake + eventfd notify
+  codec.h           — Frame layer: [MsgHeader 8B][payload] Encode/Decode + Send (StartBatch → TryWrite×2 → Flush)
+  frame_reader.h    — FrameReader: zero-copy stateful stream frame extractor (Peek + CommitRead)
 src/
   reactor_echo_server.cpp / reactor_echo_client.cpp — readiness 风格 echo 示例（bench_reactor_server / bench_decoded_server 由同一服务端源码构建）
 ```
@@ -82,8 +85,8 @@ Namespace: `shm` (headers live in `include/shm_ipc/`). Default ring capacity: 8M
   - Namespaces: lowercase (e.g. `shm`)
 - **Include guards**: `#ifndef SHM_IPC_<FILE>_HPP_` / `#define` / `#endif`
 - **Comments**: Chinese Doxygen-style comments (`@brief`, `@param`, `@return`)
-- **Header-only library**: INTERFACE CMake target, no .cpp for the library itself
-- **File extensions**: `.hpp` for headers, `.cpp` for source files
+- **静态库 + 模板头文件**：非模板实现放进同目录的 `.cc`（`add_library(shm_ipc STATIC ...)`），模板实现留在 `.h`；数据面热路径（`TryReceiveBatch` / `Publish` / `ReserveSend` / `CheckPeer`）必须保持 inline，搬进 `.cc` 会失去跨编译单元内联
+- **File extensions**: `.h` for headers, `.cc` for source files
 - **Error handling**: return `shm::ErrorCode`, callers must check it; no new `try`/`catch`/`throw`, allocation failure returns `kNoMemory` via non-throwing allocation (see `AGENTS.md`)
 
 ## Dependencies
@@ -101,7 +104,7 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - 控制面是 readiness 模型 — `Reactor::Wait` 只把 revents 写回各 `Channel`，不调用任何用户代码；没有回调、没有完成队列、没有操作对象，因此也不需要引用计数与"恰好一次完成"的收尾路径
 - 非阻塞发送快路径 — `TrySend`/`TrySendMessages` 直接 Reserve + Encode 写入 ring；`kWouldBlock` 时发布已完成的完整前缀，`committed` 给出前缀长度，已发布消息不可重发
 - 零拷贝写 — `ReserveSend` 在写环预留整帧并写入帧头，调用方直接填充 payload，`CommitSend` 提交并发布；省掉"调用方缓冲区 → 环"的一趟遍历；实测 1 KiB 无提升（数据整块在 L1 里），8 KiB 省 8%、64 KiB 省 16%（超出 L1 后多一趟要付带宽代价）。数据已在内存里、仍需 memcpy 进预留空间时与 `TrySend` 无差别。预留期间独占写位置，其他发送接口返回 `kWouldBlock`
-- 公共 API 不抛显式异常 — 失败返回 `shm::ErrorCode`（`error.hpp`），系统调用 errno 通过可选的 `int* sys_errno` 出参返回；对象生产接口统一用出参（`CreateRingChannel`/`StartBatch`/`CreateMemfd`/`CreateEventfd`/`ListenUnixSocket`/`ConnectUnixSocket`/`FdExchange::Send`/`Receive`）
+- 公共 API 不抛显式异常 — 失败返回 `shm::ErrorCode`（`error.h`），系统调用 errno 通过可选的 `int* sys_errno` 出参返回；对象生产接口统一用出参（`CreateRingChannel`/`StartBatch`/`CreateMemfd`/`CreateEventfd`/`ListenUnixSocket`/`ConnectUnixSocket`/`FdExchange::Send`/`Receive`）
 - `UriToPath` 返回 `std::string_view` — 握手路径不再分配 `std::string`；`Endpoint` 把路径存在栈上 `sockaddr_un::sun_path`，`Acceptor::CleanupPath` 直接 unlink 该缓冲
 - Channel 是侵入式注册对象 — 移动 `Connection` 会自动从 Reactor 注销，放入会扩容移动元素的容器（`std::vector`）后必须重新 `Attach`；用 `std::deque` 可避免移动
 - busy 轮询与 reader_wait 互斥 — `SetBusyPolling(true)` 后对端不再写通知 eventfd，不能退回 poll 等待；就绪状态只在 `Reactor::Wait` 时刷新，处理完要 `ClearReady()`，否则 busy 循环会反复按同一次事件做系统调用
@@ -110,7 +113,7 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - Ring capacity must be power of 2 (bitmask for physical offset)
 - Max single message = Capacity/2 (guarantees contiguous free space always available); `ChannelBatchWriter` 分块写入可接近 Capacity，FrameReader 的 -3 上限为 Cap - 8
 - Pure byte-stream ring buffer — no framing at ringbuf layer; codec layer adds type-tagged frames on top
-- 库代码不再使用异常 — `codec.hpp::Send` 直接 `StartBatch` + `TryWrite(header)` + `TryWrite(payload)` + `Flush`，任一 TryWrite 失败即 `Cancel()` 返回 -1，不发布半截帧；带回调的 `SendFrame`/`SendFrameBatch` 已删除
+- 库代码不再使用异常 — `codec.h::Send` 直接 `StartBatch` + `TryWrite(header)` + `TryWrite(payload)` + `Flush`，任一 TryWrite 失败即 `Cancel()` 返回 -1，不发布半截帧；带回调的 `SendFrame`/`SendFrameBatch` 已删除
 - memfd 创建即封印（F_SEAL_SHRINK|F_SEAL_GROW）— 防恶意对端握手后 ftruncate 缩小文件使接收方读映射越界（SIGBUS）；seal 不影响已建立的可写映射
 - 握手校验对端 memfd 尺寸 — 收到 memfd 后先 fstat 比对 `Ring::kShmSize` 再 mmap；两端 Capacity 不一致或恶意 0 字节 fd 会直接拒绝（`kSizeMismatch`），而不是在环尾访问时 SIGBUS（test_codec Test 16 回归）
 - FrameReader 回退缓冲按需增长 — `BufSize` 仅作初始 reserve，跨环尾的大帧不再因 64KB 固定缓冲被判毒帧丢弃；`-2` 仅表示显式配置的 `MaxBufSize` 上限被超过

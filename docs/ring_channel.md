@@ -11,10 +11,10 @@
 ┌─────────────────────────────────────────────────────────┐
 │     应用层 (shm::Connection / Acceptor / Reactor)      │
 ├─────────────────────────────────────────────────────────┤
-│   编解码层 (codec.hpp / frame_reader.hpp)                 │
+│   编解码层 (codec.hpp / frame_reader.h)                 │
 │   Send / FrameReader                                        │
 ├─────────────────────────────────────────────────────────┤
-│         通道层 (ring_channel.hpp)  RingChannel<Cap>       │
+│         通道层 (ring_channel.h)  RingChannel<Cap>       │
 ├──────────────┬──────────────────────┬───────────────────┤
 │  无锁字节环   │   匿名共享内存        │  fd 传递与通知    │
 │  ringbuf.hpp │  CreateMemfd/MmapRgn │  SCM_RIGHTS/efd   │
@@ -29,7 +29,7 @@
 - **纯字节流环**：环层没有帧头、哨兵、对齐填充；消息边界由 codec 层的 `[MsgHeader 8B][payload]` 管理
 - **纯 POD 共享内存布局**：无虚表、无堆指针；`RingHeader` 在 mmap 内存上原地构造（`Init`），使其中的 `std::atomic` 拥有合法的对象生命周期
 - **RAII 全生命周期管理**：`UniqueFd` 管理 fd，`MmapRegion` 管理 mmap 区域
-- **公共 API 不抛显式异常**：失败返回 `shm::ErrorCode`（`error.hpp`），系统调用的 errno 通过可选的 `int *sys_errno` 出参返回
+- **公共 API 不抛显式异常**：失败返回 `shm::ErrorCode`（`error.h`），系统调用的 errno 通过可选的 `int *sys_errno` 出参返回
 
 ---
 
@@ -555,7 +555,7 @@ fd 表:                              fd 表:
 
 ### 6.2 FdExchange：唯一的 SCM_RIGHTS 记录收发实现
 
-`detail/fd_exchange.hpp` 是握手记录的唯一实现，同步握手（`RingChannel::CreateRingChannel`）和增量握手（`Connection::ProgressHandshake`）共用同一条线上协议和同一份解析代码：
+`detail/fd_exchange.h` 是握手记录的唯一实现，同步握手（`RingChannel::CreateRingChannel`）和增量握手（`Connection::ProgressHandshake`）共用同一条线上协议和同一份解析代码：
 
 ```
 一条记录 = 256 字节：[tag u32][252 字节 0]，SCM_RIGHTS 只随第 1 个字节送达
@@ -621,7 +621,7 @@ enum class FdTag : uint32_t
 
 ### 7.1 帧格式
 
-`codec.hpp` 是纯字节流 codec，只负责 `[MsgHeader 8B][payload]` 帧；类型标识（POD tag、protobuf type_name 等）由上层 codec 写入 payload 内部：
+`codec.h` 是纯字节流 codec，只负责 `[MsgHeader 8B][payload]` 帧；类型标识（POD tag、protobuf type_name 等）由上层 codec 写入 payload 内部：
 
 ```
 ┌──────────────────┬──────────────────────────┐
@@ -864,21 +864,21 @@ x86 是 TSO（Total Store Order）架构，硬件保证：
 
 | 文件 | 职责 |
 | --- | --- |
-| `include/shm_ipc/reactor.hpp` | `Reactor` / `Channel` — readiness 多路复用，`Wait` 只回填 revents |
-| `include/shm_ipc/acceptor.hpp` | `Acceptor` — Unix socket 监听，`TryAccept` 非阻塞握手 |
-| `include/shm_ipc/connection.hpp` | `Connection` — `Connect` / `TryReceive[Batch]` / `TrySend[Messages]` / `ReserveSend`+`CommitSend` / `Progress` |
-| `include/shm_ipc/endpoint.hpp` | `Endpoint` — Unix socket 路径校验 |
-| `include/shm_ipc/message_codec.hpp` | `PodMessageCodec<T>` / `ProtobufMessageCodec<T>` |
-| `include/shm_ipc/buffer.hpp` | `ConstBuffer` / `MutableBuffer` / `MessageView` |
-| `include/shm_ipc/detail/fd_exchange.hpp` | 非阻塞的 256 字节 tagged `SCM_RIGHTS` 记录收发 |
-| `include/shm_ipc/detail/channel_access.hpp` | `Connection` 访问 `RingChannel` 内部字段的桥接 |
-| `include/shm_ipc/error.hpp` | `ErrorCode` 统一错误码、`ErrnoToErrorCode` errno 归类 |
-| `include/shm_ipc/common.hpp` | `UniqueFd`, `MmapRegion`（含 `MapMirrored`）, `CreateMemfd`, `CreateEventfd`, `detail::TakeRightsFd`/`IoDeadline`, Unix socket 辅助 |
-| `include/shm_ipc/ringbuf.hpp` | `RingBuf<Cap>` — 无锁 SPSC 字节环、`BatchWriter`、`reader_wait` 按需通知 |
-| `include/shm_ipc/ring_channel.hpp` | `RingChannel<Cap>` — 双向通道封装，fd 握手协议，`ChannelBatchWriter`，`PrepareWait` |
-| `include/shm_ipc/message_header.hpp` | `MsgHeader`、`TypeTag<T>`、`SHM_IPC_REGISTER_POD` |
-| `include/shm_ipc/codec.hpp` | `Encode`/`Decode`, `Send` |
-| `include/shm_ipc/frame_reader.hpp` | `FrameReader` — 零拷贝流式帧提取（Peek + CommitRead） |
+| `include/shm_ipc/reactor.h` | `Reactor` / `Channel` — readiness 多路复用，`Wait` 只回填 revents |
+| `include/shm_ipc/acceptor.h` | `Acceptor` — Unix socket 监听，`TryAccept` 非阻塞握手 |
+| `include/shm_ipc/connection.h` | `Connection` — `Connect` / `TryReceive[Batch]` / `TrySend[Messages]` / `ReserveSend`+`CommitSend` / `Progress` |
+| `include/shm_ipc/endpoint.h` | `Endpoint` — Unix socket 路径校验 |
+| `include/shm_ipc/message_codec.h` | `PodMessageCodec<T>` / `ProtobufMessageCodec<T>` |
+| `include/shm_ipc/buffer.h` | `ConstBuffer` / `MutableBuffer` / `MessageView` |
+| `include/shm_ipc/detail/fd_exchange.h` | 非阻塞的 256 字节 tagged `SCM_RIGHTS` 记录收发 |
+| `include/shm_ipc/detail/channel_access.h` | `Connection` 访问 `RingChannel` 内部字段的桥接 |
+| `include/shm_ipc/error.h` | `ErrorCode` 统一错误码、`ErrnoToErrorCode` errno 归类 |
+| `include/shm_ipc/common.h` | `UniqueFd`, `MmapRegion`（含 `MapMirrored`）, `CreateMemfd`, `CreateEventfd`, `detail::TakeRightsFd`/`IoDeadline`, Unix socket 辅助 |
+| `include/shm_ipc/ringbuf.h` | `RingBuf<Cap>` — 无锁 SPSC 字节环、`BatchWriter`、`reader_wait` 按需通知 |
+| `include/shm_ipc/ring_channel.h` | `RingChannel<Cap>` — 双向通道封装，fd 握手协议，`ChannelBatchWriter`，`PrepareWait` |
+| `include/shm_ipc/message_header.h` | `MsgHeader`、`TypeTag<T>`、`SHM_IPC_REGISTER_POD` |
+| `include/shm_ipc/codec.h` | `Encode`/`Decode`, `Send` |
+| `include/shm_ipc/frame_reader.h` | `FrameReader` — 零拷贝流式帧提取（Peek + CommitRead） |
 | `src/reactor_echo_server.cpp` | readiness 风格 echo 服务端（`bench_reactor_server` / `bench_decoded_server` 同源） |
 | `src/reactor_echo_client.cpp` | readiness 风格 echo 客户端 |
 | `bench/bench_shm.cpp` | fork + socketpair 裸 ring 回声延迟基准 |

@@ -43,7 +43,7 @@ LLVM 路径按本机调整。构建在临时目录，不向系统安装。运行
 
 C11 翻译保留生产的 relaxed/acquire/release/seq_cst 与 exchange 顺序。两个槽只抽象存储位置复用，不替代容量、数值溢出及字节拷贝的证明。reader_rearm 用 relaxed 原子计数抽象 eventfd 的计数累加/排空，不额外通过通知建立数据 happens-before；没有验证内核 poll、fd 生命周期或通知 syscall 失败。
 
-四个 actual 模型直接包含本仓库 `ringbuf.hpp`，降低翻译错位风险。它们使用已初始化的控制头作为前提，不调用 Init 的页级 memset；GenMC 0.10 的 LLVM opaque-pointer 内存 intrinsic 处理对此不兼容。尝试页级 Init 和 CommitRead 优化生成的 umin 时发生工具错误，未把这些错误记为验证成功。批次中两次 8-bit 写入配合一次 16-bit 读取也触发该版本的 Mixed-size 限制；最终改为两次生产 ReadExact(1)，保持批次整体发布的检查。最终模型避开这些不支持的路径，覆盖范围如表所示。
+四个 actual 模型直接包含本仓库 `ringbuf.h`，降低翻译错位风险。它们使用已初始化的控制头作为前提，不调用 Init 的页级 memset；GenMC 0.10 的 LLVM opaque-pointer 内存 intrinsic 处理对此不兼容。尝试页级 Init 和 CommitRead 优化生成的 umin 时发生工具错误，未把这些错误记为验证成功。批次中两次 8-bit 写入配合一次 16-bit 读取也触发该版本的 Mixed-size 限制；最终改为两次生产 ReadExact(1)，保持批次整体发布的检查。最终模型避开这些不支持的路径，覆盖范围如表所示。
 
 实际头文件输入使用 `-O1 -std=c++17 -D__cpp_lib_atomic_is_always_lock_free=201603L`。该宏启用 GenMC 自带 atomic shim 中已有的 C++17 属性，使生产 static_assert 正常编译；没有删除 assert，也没有改变 atomic load/store/fence 的实现。直接模型仍依赖 GenMC 的标准库 shim，不等于对真实机器码的验证。
 

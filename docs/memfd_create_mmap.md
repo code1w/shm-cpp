@@ -101,4 +101,4 @@ fd 和映射是对共享对象的两种引用。`close(fd)` 释放文件描述�
 
 回看整个过程：**`memfd_create` 提供可共同引用的数据对象，`ftruncate` 确定大小，fd 传递让另一进程取得同一对象，`mmap(MAP_SHARED)` 让双方各自获得直接访问它的地址，环的同步协议让这些访问组成可靠的消息通信。**
 
-相关实现：[common.hpp](../include/shm_ipc/common.hpp) 中的 `CreateMemfd` 和 `MmapRegion`、[ring_channel.hpp](../include/shm_ipc/ring_channel.hpp) 中的建连流程、[ringbuf.hpp](../include/shm_ipc/ringbuf.hpp) 中的位置发布协议。fd 传递机制另见 [SCM_RIGHTS 文档](scm_rights.md)。
+相关实现：[common.hpp](../include/shm_ipc/common.h) 中的 `CreateMemfd` 和 `MmapRegion`、[ring_channel.hpp](../include/shm_ipc/ring_channel.h) 中的建连流程、[ringbuf.hpp](../include/shm_ipc/ringbuf.h) 中的位置发布协议。fd 传递机制另见 [SCM_RIGHTS 文档](scm_rights.md)。

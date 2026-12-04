@@ -112,7 +112,7 @@ payload 格式：
 └──────────┴──────────────────┘
 ```
 
-- `tag` 由 `SHM_IPC_REGISTER_POD(Type, value)`（`message_header.hpp`）在编译期绑定到 `TypeTag<T>`，接收时校验，不匹配返回 `kProtocol`
+- `tag` 由 `SHM_IPC_REGISTER_POD(Type, value)`（`message_header.h`）在编译期绑定到 `TypeTag<T>`，接收时校验，不匹配返回 `kProtocol`
 - 编码 = memcpy，解码 = memcpy；`Decode` 写入调用方传入的 `T&`，跨回调复用同一个对象，无逐消息堆分配
 
 #### ProtobufMessageCodec\<T\>
@@ -171,6 +171,6 @@ Connection::TryReceiveBatch(views, max, count*)
 
 | 层次 | 文件 | 核心概念 |
 |------|------|----------|
-| 传输层 | `ringbuf.hpp`, `ring_channel.hpp` | RingBuf, BatchWriter, RingChannel, Peek/CommitRead |
-| 帧层 | `codec.hpp`, `frame_reader.hpp`, `message_header.hpp` | MsgHeader, Encode/Decode, Send, FrameReader, TypeTag |
-| 类型编解码层 | `message_codec.hpp` | PodMessageCodec, ProtobufMessageCodec |
+| 传输层 | `ringbuf.h`, `ring_channel.h` | RingBuf, BatchWriter, RingChannel, Peek/CommitRead |
+| 帧层 | `codec.h`, `frame_reader.h`, `message_header.h` | MsgHeader, Encode/Decode, Send, FrameReader, TypeTag |
+| 类型编解码层 | `message_codec.h` | PodMessageCodec, ProtobufMessageCodec |

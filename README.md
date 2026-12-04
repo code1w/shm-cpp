@@ -12,7 +12,7 @@
 - **多客户端** — `Acceptor` 监听 Unix socket，每个被接受的 `Connection` 拥有独立的缓冲区对（backlog 默认 16）
 - **编译期可配置** — 环形缓冲区容量为模板参数（默认 8MB），支持编译期特化
 - **readiness 接口** — `Reactor` / `Acceptor` / `Connection`：Reactor 报告哪些 fd 就绪，调用方决定做什么；没有回调、没有事件循环、没有完成队列
-- **Header-only** — 库部分为纯头文件，通过 CMake INTERFACE target 引入即可使用
+- **静态库 + 模板头文件** — 非模板实现编译进 `libshm_ipc.a`；`RingBuf<Capacity>` 等模板部分仍为纯头文件
 
 ## 原理文档
 
@@ -32,7 +32,7 @@ cmake --build build --target reactor_echo_server reactor_echo_client
 ./build/reactor_echo_client /tmp/shm-reactor-echo.socket 10000
 ```
 
-[接口与生命周期约定](docs/reactor.md)说明缓冲区所有权、握手推进、就绪状态与批量收发语义。仓库只保留这一套上层接口；`ring_channel.hpp` / `codec.hpp` 等裸通道层仍可直接使用（见下文"API 用法"）。
+[接口与生命周期约定](docs/reactor.md)说明缓冲区所有权、握手推进、就绪状态与批量收发语义。仓库只保留这一套上层接口；`ring_channel.h` / `codec.h` 等裸通道层仍可直接使用（见下文"API 用法"）。
 
 ## 系统要求
 
@@ -88,13 +88,14 @@ make -j$(nproc)
 shm-cpp/
 ├── CMakeLists.txt / build.sh
 ├── include/shm_ipc/
-│   ├── reactor.hpp           # readiness 多路复用（Channel + Reactor）
-│   ├── acceptor.hpp / connection.hpp / endpoint.hpp
-│   ├── message_codec.hpp     # PodMessageCodec<T> / ProtobufMessageCodec<T>
-│   ├── ring_channel.hpp      # 双向环形缓冲区通道 + fd 握手 + eventfd 通知
-│   ├── ringbuf.hpp           # 字节环形缓冲区（变长消息，模板化容量）
-│   ├── codec.hpp / frame_reader.hpp / message_header.hpp   # 帧层
-│   └── common.hpp            # RAII 封装 (UniqueFd, MmapRegion) 和 fd 传递工具
+│   ├── reactor.h / reactor.cc       # readiness 多路复用（Channel + Reactor）
+│   ├── acceptor.h / acceptor.cc     # 监听与非阻塞 accept
+│   ├── connection.h / connection.cc # 通道；数据面在 .h 里保持 inline
+│   ├── message_codec.h     # PodMessageCodec<T> / ProtobufMessageCodec<T>
+│   ├── ring_channel.h      # 双向环形缓冲区通道 + fd 握手 + eventfd 通知
+│   ├── ringbuf.h           # 字节环形缓冲区（变长消息，模板化容量）
+│   ├── codec.h / frame_reader.h / message_header.h   # 帧层
+│   └── common.h            # RAII 封装 (UniqueFd, MmapRegion) 和 fd 传递工具
 ├── src/                      # reactor_echo_server / reactor_echo_client
 ├── bench/                    # 基准程序与归档结果
 └── test/                     # assert 风格测试，无测试框架
@@ -155,21 +156,21 @@ shm-cpp/
 
 | 组件 | 头文件 | 说明 |
 |------|--------|------|
-| `RingBuf<Capacity>` | `ringbuf.hpp` | 无锁字节环形缓冲区，Capacity 为数据区大小（2 的幂，默认 8MB） |
-| `RingChannel<Capacity>` | `ring_channel.hpp` | 封装一对 RingBuf + memfd 创建 + fd 交换握手 |
-| `Reactor` / `Acceptor` / `Connection` | `reactor.hpp` 等 | readiness 控制面：poll 驱动的就绪分发、非阻塞握手、批量收割与批量发布 |
-| `UniqueFd` | `common.hpp` | RAII 文件描述符 |
-| `MmapRegion` | `common.hpp` | RAII mmap 映射区 |
-| `FdExchange` | `detail/fd_exchange.hpp` | 握手用的 256 字节 tagged `SCM_RIGHTS` 记录收发（同步/增量握手共用） |
+| `RingBuf<Capacity>` | `ringbuf.h` | 无锁字节环形缓冲区，Capacity 为数据区大小（2 的幂，默认 8MB） |
+| `RingChannel<Capacity>` | `ring_channel.h` | 封装一对 RingBuf + memfd 创建 + fd 交换握手 |
+| `Reactor` / `Acceptor` / `Connection` | `reactor.h` 等 | readiness 控制面：poll 驱动的就绪分发、非阻塞握手、批量收割与批量发布 |
+| `UniqueFd` | `common.h` | RAII 文件描述符 |
+| `MmapRegion` | `common.h` | RAII mmap 映射区 |
+| `FdExchange` | `detail/fd_exchange.h` | 握手用的 256 字节 tagged `SCM_RIGHTS` 记录收发（同步/增量握手共用） |
 
 ## API 用法
 
 ### 自定义环形缓冲区容量
 
 ```cpp
-#include <shm_ipc/ring_channel.hpp>
-#include <shm_ipc/codec.hpp>
-#include <shm_ipc/frame_reader.hpp>
+#include <shm_ipc/ring_channel.h>
+#include <shm_ipc/codec.h>
+#include <shm_ipc/frame_reader.h>
 
 // 16MB 容量（单条消息最大 = kMaxWriteSize ≈ 8MB）
 using LargeChannel = shm::RingChannel<16 * 1024 * 1024>;
@@ -199,8 +200,8 @@ LargeChannel::kMaxWriteSize;         // 编译期常量：单条消息最大载�
 ### 使用 readiness 接口
 
 ```cpp
-#include <shm_ipc/acceptor.hpp>
-#include <shm_ipc/reactor.hpp>
+#include <shm_ipc/acceptor.h>
+#include <shm_ipc/reactor.h>
 
 shm::Reactor reactor;
 shm::Acceptor acceptor;
@@ -260,7 +261,7 @@ if (peer.TryReceive(&view) == shm::ErrorCode::kOk)
 ### 直接使用环形缓冲区
 
 ```cpp
-#include <shm_ipc/ringbuf.hpp>
+#include <shm_ipc/ringbuf.h>
 
 // 默认 8MB 容量
 using Ring = shm::RingBuf<>;

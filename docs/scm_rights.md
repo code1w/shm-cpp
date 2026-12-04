@@ -36,7 +36,7 @@
 
 ## SendFd 到底做了什么
 
-以本项目 `common.hpp` 中的 `SendFd` 为例：
+以本项目 `common.h` 中的 `SendFd` 为例：
 
 ```cpp
 cmsg->cmsg_level = SOL_SOCKET;

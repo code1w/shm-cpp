@@ -1,6 +1,6 @@
 # CPU 缓存与伪共享：RingHeader 为什么对齐到 64 字节
 
-本文档面向初次接触本项目的开发者，讲解 CPU 缓存的基础知识，以及这些知识如何决定了 `RingHeader` 的布局（`struct alignas(64) RingHeader`）。涉及的代码位于 `include/shm_ipc/ringbuf.hpp`。
+本文档面向初次接触本项目的开发者，讲解 CPU 缓存的基础知识，以及这些知识如何决定了 `RingHeader` 的布局（`struct alignas(64) RingHeader`）。涉及的代码位于 `include/shm_ipc/ringbuf.h`。
 
 文中的延迟数字均为数量级的典型值，随 CPU 型号和负载变化，仅用于说明量级差异，不是本项目的实测结果。
 
@@ -118,7 +118,7 @@ SPSC 环的生产者和消费者分别在两个核（甚至两个进程）上运
 
 ## 6. RingHeader 的布局
 
-`RingHeader` 把三个字段各放在独立的缓存行（`ringbuf.hpp`）：
+`RingHeader` 把三个字段各放在独立的缓存行（`ringbuf.h`）：
 
 ```cpp
 struct alignas(64) RingHeader
