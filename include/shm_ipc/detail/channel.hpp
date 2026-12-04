@@ -4,6 +4,8 @@
 #include <poll.h>
 #include <cstdint>
 
+#include "non_copyable.hpp"
+
 namespace shm::detail {
 // Reactor 每轮探针的三种结果：本轮无事可做、仍有未完成工作需尽快重试、已收割到数据。
 enum class probe_status
@@ -19,12 +21,10 @@ enum class probe_status
 /// 类型擦除只在 Bind / BindProbe 中各发生一次，调用点与直接成员调用一致，
 /// 数据面每轮 poll 的开销不变。next_/id_ 是 Reactor 维护的侵入式注册身份，
 /// 就绪分发按身份而不是对象地址，回调里注销或析构都不会分发到旧地址。
-class Channel
+class Channel : public NonCopyable
 {
  public:
     Channel() noexcept = default;
-    Channel(const Channel&)            = delete;
-    Channel& operator=(const Channel&) = delete;
 
     /// @brief 绑定就绪回调，Owner 与成员指针需显式指定。
     /// @param owner 回调接收者，生命周期必须覆盖本 Channel。

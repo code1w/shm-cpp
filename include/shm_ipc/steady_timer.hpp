@@ -6,13 +6,11 @@
 #include "io_context.hpp"
 
 namespace shm {
-class SteadyTimer
+class SteadyTimer : public detail::NonCopyable
 {
  public:
     using ClockType = std::chrono::steady_clock;
     explicit SteadyTimer(IoContext& context) noexcept : context_(context) {}
-    SteadyTimer(const SteadyTimer&)            = delete;
-    SteadyTimer& operator=(const SteadyTimer&) = delete;
     ~SteadyTimer()
     {
         Cancel();

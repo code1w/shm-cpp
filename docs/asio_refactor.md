@@ -11,12 +11,16 @@ flowchart TB
     Timer[SteadyTimer：截止时间与取消] --> Context[IoContext：完成队列与 Executor]
     Connection --> Context
     Context --> Reactor[detail/Reactor：就绪监听与稳定注册身份]
+    Reactor --> Channel[detail/Channel：单个 fd 的事件集与就绪回调]
     Connection --> State[detail/ConnectionState：握手、背压、生命周期]
+    State --> Ops[detail/operations.hpp：具名回调操作]
     State --> Exchange[detail/FdExchange：非阻塞 SCM_RIGHTS]
-    State --> Channel[现有 RingChannel / RingBuf]
+    State --> Ring[现有 RingChannel / RingBuf]
 ```
 
 控制面使用一次操作的完成结果；数据面通过 `StartReceive` 一次注册持续回调，在收割循环内连续处理消息，不为每条消息创建完成操作。codec 是值策略，传输不再依赖 `std::any`、TCP 接口、业务心跳或上下文。
+
+回调类型擦除全仓库只出现在两处：就绪回调由 `detail::Channel` 的 `Bind` / `BindProbe` 完成（对标 muduo 的 `Channel`），完成回调由 `detail/operations.hpp` 的 `ConnectHandler` / `ReadHandler` / `WriteHandler` / `StreamHandler` 与 `io_context.hpp` 的 `WaitHandler` / `PostedHandler` 承担（对标 muduo 的 `Callbacks.h`）。两者保存的都是普通函数指针而不是虚函数，`IoContext` / `Acceptor` / `Connection` / `SteadyTimer` 的公共接口只做校验、创建和注册，不再在函数内声明 operation 类型。
 
 `Reactor` 只负责就绪分发，按注册身份快照查找对象；回调删除监听、销毁对象或复用 fd，不会分发到旧对象地址。`IoContext` 独立管理完成队列和操作存储。单线程 I/O 的完成队列与操作池无需锁；跨线程 `Post()` 使用独立队列和非阻塞 eventfd 唤醒。
 

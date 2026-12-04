@@ -12,12 +12,10 @@
 namespace shm::detail {
 // Intrusive subscriptions: the I/O object owns the Channel, the reactor owns
 // only its identity. Dispatch snapshots identities rather than object addresses.
-class Reactor
+class Reactor : public NonCopyable
 {
  public:
-    Reactor() noexcept                 = default;
-    Reactor(const Reactor&)            = delete;
-    Reactor& operator=(const Reactor&) = delete;
+    Reactor() noexcept = default;
     ~Reactor()
     {
         delete[] pollfds_;
@@ -42,9 +40,9 @@ class Reactor
         {
             if (*link != &channel)
                 continue;
-            *link          = channel.next_;
-            channel.id_    = 0;
-            channel.next_  = nullptr;
+            *link         = channel.next_;
+            channel.id_   = 0;
+            channel.next_ = nullptr;
             --size_;
             return;
         }
@@ -135,8 +133,8 @@ class Reactor
                 return w;
         return nullptr;
     }
-    Channel* head_ = nullptr;
-    uint64_t next_id_   = 1;
+    Channel* head_    = nullptr;
+    uint64_t next_id_ = 1;
     std::size_t size_ = 0, capacity_ = 0, count_ = 0;
     pollfd* pollfds_      = nullptr;
     uint64_t* identities_ = nullptr;

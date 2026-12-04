@@ -8,12 +8,10 @@ namespace shm {
 /// 多个 AsyncAccept 可以同时等待，每个被接受的连接独立握手并受
 /// ConnectionOptions::handshake_timeout 约束；慢客户端不阻塞其他 accept。
 /// 关闭或析构会取消仍在等待的 accept，且不调用应用回调。
-class Acceptor
+class Acceptor : public detail::NonCopyable
 {
  public:
     explicit Acceptor(IoContext& context) noexcept : context_(context) {}
-    Acceptor(const Acceptor&)            = delete;
-    Acceptor& operator=(const Acceptor&) = delete;
     ~Acceptor()
     {
         const auto ec = Close();
@@ -56,9 +54,9 @@ class Acceptor
             fd.Reset();
             return ec;
         }
-        device_    = st.st_dev;
-        inode_     = st.st_ino;
-        owns_path_ = true;
+        device_          = st.st_dev;
+        inode_           = st.st_ino;
+        owns_path_       = true;
         const auto flags = ::fcntl(fd.Get(), F_GETFL);
         if (flags < 0 || ::fcntl(fd.Get(), F_SETFL, flags | O_NONBLOCK) < 0)
         {
@@ -108,7 +106,7 @@ class Acceptor
         if (ec != ErrorCode::kOk)
             return ec;
         using Stored = std::decay_t<F>;
-        auto* op = context_.MakeOperation<detail::ConnectHandler<Stored>>(*peer.state_, std::forward<F>(handler));
+        auto* op     = context_.MakeOperation<detail::ConnectHandler<Stored>>(*peer.state_, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         op->handshake_timeout   = options.handshake_timeout;

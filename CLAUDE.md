@@ -60,7 +60,8 @@ include/shm_ipc/
   endpoint.hpp        — Unix socket 路径（拒绝嵌入 NUL / 过长路径）
   message_codec.hpp   — PodMessageCodec<T> / ProtobufMessageCodec<T>（asio 风格 codec 概念）
   buffer.hpp          — ConstBuffer / MutableBuffer / MessageView
-  detail/             — Reactor、ConnectionState（DrainStream 收割路径）、FdExchange、ChannelAccess
+  detail/             — Reactor、Channel（fd 就绪分发）、operations.hpp（具名回调操作）、
+                        ConnectionState（DrainStream 收割路径）、AcceptQueue、FdExchange、ChannelAccess
   error.hpp           — 统一错误码 ErrorCode + errno 归类（公共 API 不抛显式异常）
   ringbuf.hpp         — Lock-free SPSC byte ring buffer (template, all static methods on raw shm pointer)
   common.hpp          — RAII wrappers (UniqueFd, MmapRegion), fd passing (SCM_RIGHTS), memfd/eventfd creation
@@ -100,6 +101,7 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - `memfd_create` (not `shm_open`) — anonymous memory, no filesystem cleanup
 - `eventfd` for cross-process notification — shared via SCM_RIGHTS during handshake; busy polling skips the write when the reader is awake
 - `poll` (not `epoll`) — few connections per context, poll is simpler and sufficient
+- 回调类型擦除只写两处 — `detail::Channel::Bind/BindProbe` 负责就绪回调，`detail/operations.hpp`（`ConnectHandler` / `ReadHandler` / `WriteHandler` / `StreamHandler`）与 `io_context.hpp`（`WaitHandler` / `PostedHandler`）负责完成回调；两者都存普通函数指针而非虚函数，公共头文件里不再出现函数内声明的 operation struct，数据面 `StreamHandler::deliver` 仍是每条消息一次的直接调用
 - `timerfd` (not SIGALRM) — per-timer independent deadlines, works with poll
 - 数据面收割而非逐消息完成 — `StartReceive` 注册一次；`IoContext::Run` 每轮 `reactor_.Probe()` → `ConnectionState::Progress(true)` → `DrainStream()`：Peek 整段连续快照、内联解析 `MsgHeader`、函数指针直接投递，默认每轮最多 `max_messages_per_turn`(256) 条；busy 模式每 `control_interval`(256) 轮 spin 才 poll 一次控制 fd
 - 控制面 Asio 语义 — 连接/接受/定时器延迟且恰好一次完成；正常消息不经过完成队列，只有终止通知入队；`Post()` 跨线程使用独立队列 + eventfd 唤醒

@@ -70,15 +70,13 @@ class SpinGuard
 };
 }  // namespace detail
 
-class IoContext
+class IoContext : public detail::NonCopyable
 {
  public:
     IoContext() noexcept
     {
         initialization_ = CreateEventfd(&wake_fd_);
     }
-    IoContext(const IoContext&)            = delete;
-    IoContext& operator=(const IoContext&) = delete;
     ~IoContext()
     {
         while (local_head_)
@@ -199,7 +197,7 @@ class IoContext
             if (busy_ && !dispatched && retry != detail::probe_status::ready && ++spins < control_interval_)
                 continue;
             spins = 0;
-            ec = reactor_.Snapshot(wake_fd_.Get());
+            ec    = reactor_.Snapshot(wake_fd_.Get());
             if (ec != ErrorCode::kOk)
                 return ec;
             ec = reactor_.Wait(busy_ || ready || retry == detail::probe_status::ready ? 0

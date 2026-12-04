@@ -13,8 +13,8 @@ class AcceptQueue;
 struct ConnectOperation : AsyncOperation
 {
     ConnectionState* state;
-    ConnectOperation* accept_next                = nullptr;  // AcceptQueue 的侵入式链
-    AcceptQueue* accept_queue                    = nullptr;  // 非空表示由 acceptor 发起
+    ConnectOperation* accept_next = nullptr;        // AcceptQueue 的侵入式链
+    AcceptQueue* accept_queue     = nullptr;        // 非空表示由 acceptor 发起
     std::chrono::milliseconds handshake_timeout{};  // acceptor side; the client passes its budget directly
     explicit ConnectOperation(ConnectionState& s) noexcept;
     ~ConnectOperation();

@@ -18,14 +18,12 @@ struct ReceiveOptions
 
 // A movable, single-context connection. Outstanding operations pin its state;
 // destruction cancels waiting operations without invoking application code.
-class Connection
+class Connection : public detail::NonCopyable
 {
     friend class Acceptor;
 
  public:
     explicit Connection(IoContext& context) noexcept : context_(&context) {}
-    Connection(const Connection&)            = delete;
-    Connection& operator=(const Connection&) = delete;
     Connection(Connection&& other) noexcept : context_(other.context_), state_(std::exchange(other.state_, nullptr)) {}
     Connection& operator=(Connection&& other) noexcept
     {
@@ -81,8 +79,8 @@ class Connection
         if (ec != ErrorCode::kOk)
             return ec;
         using Stored = std::decay_t<F>;
-        auto* op = context_->MakeOperation<detail::StreamHandler<Stored>>(
-            *state_, options.max_messages_per_turn, std::forward<F>(handler));
+        auto* op     = context_->MakeOperation<detail::StreamHandler<Stored>>(*state_, options.max_messages_per_turn,
+                                                                          std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->CommitPrevious();
@@ -165,7 +163,7 @@ class Connection
         if (ec != ErrorCode::kOk)
             return ec;
         using Stored = std::decay_t<F>;
-        auto* op = context_->MakeOperation<detail::ConnectHandler<Stored>>(*state_, std::forward<F>(handler));
+        auto* op     = context_->MakeOperation<detail::ConnectHandler<Stored>>(*state_, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->connecting = op;
@@ -201,7 +199,7 @@ class Connection
         if (ec != ErrorCode::kOk)
             return ec;
         using Stored = std::decay_t<F>;
-        auto* op = context_->MakeOperation<detail::ReadHandler<Stored>>(*state_, std::forward<F>(handler));
+        auto* op     = context_->MakeOperation<detail::ReadHandler<Stored>>(*state_, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->CommitPrevious();
@@ -419,8 +417,8 @@ class Connection
         if (length > DefaultRingChannel::kMaxWriteSize - sizeof(MsgHeader))
             return ErrorCode::kInvalidArgument;
         using Stored = std::decay_t<F>;
-        auto* op = context_->MakeOperation<detail::WriteHandler<T, Codec, Stored>>(
-            *state_, length, std::move(codec), input, std::forward<F>(handler));
+        auto* op = context_->MakeOperation<detail::WriteHandler<T, Codec, Stored>>(*state_, length, std::move(codec),
+                                                                                   input, std::forward<F>(handler));
         if (!op)
             return ErrorCode::kNoMemory;
         state_->writing = op;

@@ -30,6 +30,7 @@
 #include <string_view>
 #include <utility>
 
+#include "detail/non_copyable.hpp"
 #include "error.hpp"
 
 namespace shm {

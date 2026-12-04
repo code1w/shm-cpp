@@ -53,8 +53,7 @@ struct WriteHandler : WriteOperation
     Callback handler;
     template <class F>
     WriteHandler(ConnectionState& state, std::size_t length, Codec c, const Message& value, F&& callback) noexcept
-        : WriteOperation(state, length), codec(std::move(c)), input(Borrow(value)),
-          handler(std::forward<F>(callback))
+        : WriteOperation(state, length), codec(std::move(c)), input(Borrow(value)), handler(std::forward<F>(callback))
     {
         encode = [](WriteOperation* p, MutableBuffer out) noexcept {
             auto* op = static_cast<WriteHandler*>(p);
