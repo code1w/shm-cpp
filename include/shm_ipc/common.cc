@@ -1,0 +1,365 @@
+/**
+ * @file common.cc
+ * @brief RAII 封装与 IPC 辅助函数的实现；系统调用集中在这里。
+ */
+
+#include "shm_ipc/common.h"
+
+namespace shm {
+namespace detail {
+
+/**
+ * @brief 从已收到的消息中解析唯一的 SCM_RIGHTS fd 并交给 UniqueFd 接管
+ *
+ * 控制消息被截断、缺失、过短返回 kProtocol；携带多个 fd 时关闭全部并返回 kMultipleFds
+ * （只取第一个会泄漏其余 fd，属协议违规）。
+ *
+ * @param msg   recvmsg 返回的消息头
+ * @param owned 成功时接管收到的 fd
+ */
+ErrorCode TakeRightsFd(const msghdr& msg, UniqueFd* owned) noexcept
+{
+    // 控制消息被截断（对端一次发送了多个 fd 或缓冲区不足）时
+    // 静默继续会导致 fd 泄漏或标签错位，必须显式报错
+    if (msg.msg_flags & MSG_CTRUNC)
+    {
+        // 内核仅自动关闭未交付的 fd；控制缓冲区中的 fd 已属于本进程。
+        auto received = msg;
+        for (auto* c = CMSG_FIRSTHDR(&received); c; c = CMSG_NXTHDR(&received, c))
+        {
+            if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS || c->cmsg_len < CMSG_LEN(0))
+            {
+                continue;
+            }
+            const std::size_t n = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                int fd = -1;
+                std::memcpy(&fd, CMSG_DATA(c) + i * sizeof(int), sizeof(fd));
+                if (fd >= 0)
+                {
+                    ::close(fd);
+                }
+            }
+        }
+        return ErrorCode::kProtocol;
+    }
+
+    auto* cmsg = CMSG_FIRSTHDR(&msg);
+    if (!cmsg || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS)
+    {
+        return ErrorCode::kProtocol;
+    }
+    if (cmsg->cmsg_len < CMSG_LEN(sizeof(int)))
+    {
+        return ErrorCode::kProtocol;
+    }
+
+    if (cmsg->cmsg_len > CMSG_LEN(sizeof(int)))
+    {
+        const int nfds = static_cast<int>((cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+        for (int i = 0; i < nfds; ++i)
+        {
+            int extra = -1;
+            std::memcpy(&extra, CMSG_DATA(cmsg) + i * sizeof(int), sizeof(int));
+            if (extra >= 0)
+            {
+                ::close(extra);
+            }
+        }
+        return ErrorCode::kMultipleFds;
+    }
+
+    int fd = -1;
+    std::memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
+    owned->Reset(fd);
+    return ErrorCode::kOk;
+}
+
+}  // namespace detail
+
+/**
+ * @brief 创建匿名 memfd 并 ftruncate 到指定大小
+ *
+ * 创建后立即以 F_SEAL_SHRINK|F_SEAL_GROW 封印尺寸：memfd 经 SCM_RIGHTS
+ * 发给对端后，任何持有 fd 者（含创建者）都无法再 ftruncate 改变大小，
+ * 防止恶意对端握手后缩小文件使接收方映射读越界（SIGBUS）。
+ * seal 不影响已建立的可写映射，本库创建后也不再改文件大小。
+ * 内核不支持封印或添加封印失败时返回错误，不创建缺少尺寸保护的环。
+ *
+ * @param name       memfd 名称（调试用，需 NUL 结尾）
+ * @param size       文件大小（字节）
+ * @param out        成功时写入持有 memfd 的 UniqueFd
+ * @param sys_errno  可选：失败时的 errno
+ */
+[[nodiscard]]
+ErrorCode CreateMemfd(const char* name, std::size_t size, UniqueFd* out, int* sys_errno) noexcept
+{
+    if (!out || !name || size == 0)
+        return ErrorCode::kInvalidArgument;
+
+    const int fd =
+        static_cast<int>(::syscall(__NR_memfd_create, name, static_cast<unsigned>(MFD_CLOEXEC | MFD_ALLOW_SEALING)));
+    if (fd < 0)
+    {
+        if (sys_errno)
+        {
+            *sys_errno = errno;
+        }
+        return ErrnoToErrorCode(errno);
+    }
+    if (::ftruncate(fd, static_cast<off_t>(size)) < 0)
+    {
+        const int err = errno;
+        ::close(fd);
+        if (sys_errno)
+        {
+            *sys_errno = err;
+        }
+        return ErrnoToErrorCode(err);
+    }
+    if (::fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) < 0)
+    {
+        const int err = errno;
+        ::close(fd);
+        return ErrnoFailure(err, sys_errno);
+    }
+    *out = UniqueFd{fd};
+    return ErrorCode::kOk;
+}
+
+/**
+ * @brief 创建用于跨进程通知的非阻塞 eventfd
+ * @param out       成功时写入 UniqueFd
+ * @param sys_errno 可选：失败时的 errno
+ */
+[[nodiscard]]
+ErrorCode CreateEventfd(UniqueFd* out, int* sys_errno) noexcept
+{
+    if (!out)
+    {
+        return ErrorCode::kInvalidArgument;
+    }
+
+    const int fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (fd < 0)
+    {
+        if (sys_errno)
+        {
+            *sys_errno = errno;
+        }
+        return ErrnoToErrorCode(errno);
+    }
+    *out = UniqueFd{fd};
+    return ErrorCode::kOk;
+}
+
+/** @brief 验证 Linux eventfd 的内核类型及非阻塞属性，失败即拒绝握手。
+ * /proc/self/fd 不可访问时返回系统错误，不能仅相信对端提供的类型标签。
+ */
+[[nodiscard]]
+ErrorCode ValidateNotifyEventfd(int fd, int* sys_errno) noexcept
+{
+    const int flags = ::fcntl(fd, F_GETFL);
+    if (flags < 0)
+        return ErrnoFailure(errno, sys_errno);
+    if (!(flags & O_NONBLOCK))
+        return ErrorCode::kProtocol;
+    char path[64];
+    std::snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    char target[64];
+    const ssize_t n = ::readlink(path, target, sizeof(target));
+    if (n < 0)
+        return ErrnoFailure(errno, sys_errno);
+    constexpr char expected[] = "anon_inode:[eventfd]";
+    if (n != static_cast<ssize_t>(sizeof(expected) - 1) || std::memcmp(target, expected, sizeof(expected) - 1) != 0)
+        return ErrorCode::kProtocol;
+    return ErrorCode::kOk;
+}
+
+/**
+ * @brief 从 uri 中提取 Unix socket 路径
+ *
+ * 支持 "shm:///path"、"uds:///path"、"unix:///path" 形式，无 scheme 时原样返回。
+ * 返回 view，不分配内存；调用方需保证 uri 在 view 使用期间有效。
+ */
+[[nodiscard]]
+std::string_view UriToPath(std::string_view uri) noexcept
+{
+    auto pos = uri.find("://");
+    if (pos == std::string_view::npos)
+    {
+        return uri;
+    }
+    return uri.substr(pos + 3);
+}
+
+/**
+ * @brief 路径写入栈上的 NUL 结尾缓冲区
+ * @return false 表示路径过长、为空、含嵌入 NUL 或输出缓冲非法
+ */
+bool CopyUnixPath(std::string_view path, char* buf, std::size_t buf_size) noexcept
+{
+    if (!buf || path.empty() || path.size() >= buf_size || path.find('\0') != std::string_view::npos)
+    {
+        return false;
+    }
+    std::memcpy(buf, path.data(), path.size());
+    buf[path.size()] = '\0';
+    return true;
+}
+
+/**
+ * @brief 创建并绑定 Unix domain socket 监听端
+ * @param path       socket 文件路径（已存在则返回错误，绝不替换已有入口）
+ * @param out        成功时写入监听 socket
+ * @param backlog    listen 积压队列长度
+ * @param sys_errno  可选：失败时的 errno
+ */
+[[nodiscard]]
+ErrorCode ListenUnixSocket(std::string_view path, UniqueFd* out, int backlog,
+                                  int* sys_errno) noexcept
+{
+    if (!out)
+    {
+        return ErrorCode::kInvalidArgument;
+    }
+
+    char cpath[sizeof(sockaddr_un::sun_path)];
+    if (!CopyUnixPath(path, cpath, sizeof(cpath)))
+    {
+        if (sys_errno)
+        {
+            *sys_errno = path.size() >= sizeof(cpath) ? ENAMETOOLONG : EINVAL;
+        }
+        return ErrorCode::kInvalidArgument;
+    }
+
+    UniqueFd sfd{::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)};
+    if (!sfd)
+    {
+        if (sys_errno)
+        {
+            *sys_errno = errno;
+        }
+        return ErrnoToErrorCode(errno);
+    }
+
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, cpath, std::strlen(cpath));
+
+    if (::bind(sfd.Get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0)
+    {
+        if (sys_errno)
+        {
+            *sys_errno = errno;
+        }
+        return ErrnoToErrorCode(errno);
+    }
+    // bind 已创建路径。记录节点身份，listen 失败时只回收本次创建的入口。
+    struct stat bound
+    {};
+    const bool have_identity = ::lstat(cpath, &bound) == 0 && S_ISSOCK(bound.st_mode);
+    if (::listen(sfd.Get(), backlog) < 0)
+    {
+        const int err = errno;
+        struct stat current
+        {};
+        if (have_identity && ::lstat(cpath, &current) == 0 && S_ISSOCK(current.st_mode) &&
+            current.st_dev == bound.st_dev && current.st_ino == bound.st_ino)
+        {
+            ::unlink(cpath);
+        }
+        return ErrnoFailure(err, sys_errno);
+    }
+
+    *out = std::move(sfd);
+    return ErrorCode::kOk;
+}
+
+/**
+ * @brief 连接到指定路径的 Unix domain socket
+ * @param path       socket 文件路径
+ * @param out        成功时写入已连接的 socket
+ * @param sys_errno  可选：失败时的 errno
+ * @param shared_deadline 可选：与后续握手共享的截止时间；默认连接超时 5 秒
+ */
+[[nodiscard]]
+ErrorCode ConnectUnixSocket(std::string_view path, UniqueFd* out, int* sys_errno,
+                                   const detail::IoDeadline* shared_deadline) noexcept
+{
+    if (!out)
+    {
+        return ErrorCode::kInvalidArgument;
+    }
+
+    char cpath[sizeof(sockaddr_un::sun_path)];
+    if (!CopyUnixPath(path, cpath, sizeof(cpath)))
+    {
+        if (sys_errno)
+        {
+            *sys_errno = path.size() >= sizeof(cpath) ? ENAMETOOLONG : EINVAL;
+        }
+        return ErrorCode::kInvalidArgument;
+    }
+
+    UniqueFd sfd{::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)};
+    if (!sfd)
+    {
+        if (sys_errno)
+        {
+            *sys_errno = errno;
+        }
+        return ErrnoToErrorCode(errno);
+    }
+
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, cpath, std::strlen(cpath));
+
+    const detail::IoDeadline local_deadline{5000};
+    const auto& deadline = shared_deadline ? *shared_deadline : local_deadline;
+    for (;;)
+    {
+        if (std::chrono::steady_clock::now() >= deadline.end)
+            return ErrnoFailure(ETIMEDOUT, sys_errno);
+        if (::connect(sfd.Get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0)
+            break;
+        const int err = errno;
+        if (err == EINTR)
+            continue;
+        if (err == EAGAIN || err == EWOULDBLOCK)
+        {
+            // AF_UNIX 队列满时尚未开始连接；POLLOUT 可能立即返回，必须限速重试。
+            const auto remaining =
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline.end - std::chrono::steady_clock::now())
+                    .count();
+            if (remaining <= 0)
+                return ErrnoFailure(ETIMEDOUT, sys_errno);
+            if (::poll(nullptr, 0, static_cast<int>(std::min<int64_t>(remaining, 10))) < 0 && errno != EINTR)
+                return ErrnoFailure(errno, sys_errno);
+            continue;
+        }
+        if (err != EINPROGRESS && err != EALREADY)
+            return ErrnoFailure(err, sys_errno);
+        const ErrorCode ec = deadline.Wait(sfd.Get(), POLLOUT, sys_errno);
+        if (ec != ErrorCode::kOk)
+            return ec;
+        int socket_error = 0;
+        socklen_t length = sizeof(socket_error);
+        if (::getsockopt(sfd.Get(), SOL_SOCKET, SO_ERROR, &socket_error, &length) != 0)
+            return ErrnoFailure(errno, sys_errno);
+        if (socket_error != 0)
+            return ErrnoFailure(socket_error, sys_errno);
+        break;
+    }
+    const int flags = ::fcntl(sfd.Get(), F_GETFL);
+    if (flags < 0 || ::fcntl(sfd.Get(), F_SETFL, flags & ~O_NONBLOCK) < 0)
+        return ErrnoFailure(errno, sys_errno);
+
+    *out = std::move(sfd);
+    return ErrorCode::kOk;
+}
+
+}  // namespace shm

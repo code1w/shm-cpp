@@ -34,88 +34,21 @@ enum class ErrorCode : int32_t
 };
 
 /** @brief 错误码名称（静态字符串，无分配） */
-inline const char* ErrorCodeName(ErrorCode ec) noexcept
-{
-    switch (ec)
-    {
-        case ErrorCode::kOk:
-            return "ok";
-        case ErrorCode::kInvalidArgument:
-            return "invalid argument";
-        case ErrorCode::kSystem:
-            return "system error";
-        case ErrorCode::kTimeout:
-            return "timeout";
-        case ErrorCode::kPeerClosed:
-            return "peer closed";
-        case ErrorCode::kProtocol:
-            return "protocol error";
-        case ErrorCode::kSizeMismatch:
-            return "size mismatch";
-        case ErrorCode::kNotInitialized:
-            return "not initialized";
-        case ErrorCode::kMultipleFds:
-            return "multiple fds";
-        case ErrorCode::kNoMemory:
-            return "out of memory";
-        case ErrorCode::kCancelled:
-            return "operation cancelled";
-        case ErrorCode::kWouldBlock:
-            return "would block";
-    }
-    return "unknown error";
-}
-
+const char* ErrorCodeName(ErrorCode ec) noexcept;
 /** @brief errno → ErrorCode 归类 */
-inline ErrorCode ErrnoToErrorCode(int err) noexcept
-{
-    switch (err)
-    {
-        case ETIMEDOUT:
-        case EAGAIN:
-#if EWOULDBLOCK != EAGAIN
-        case EWOULDBLOCK:
-#endif
-            return ErrorCode::kTimeout;
-        case EPIPE:
-        case ECONNRESET:
-        case ENOTCONN:
-            return ErrorCode::kPeerClosed;
-        default:
-            return ErrorCode::kSystem;
-    }
-}
-
+ErrorCode ErrnoToErrorCode(int err) noexcept;
 /**
  * @brief 记录 errno 到可选出参并归类为 ErrorCode（失败路径的统一收尾）
  * @param err       系统 errno
  * @param sys_errno 可选出参，非空时写入 err
  */
-inline ErrorCode ErrnoFailure(int err, int* sys_errno) noexcept
-{
-    if (sys_errno)
-    {
-        *sys_errno = err;
-    }
-    return ErrnoToErrorCode(err);
-}
-
+ErrorCode ErrnoFailure(int err, int* sys_errno) noexcept;
 /**
  * @brief 生成可读错误描述（仅失败路径使用，会分配 std::string）
  * @param ec        错误码
  * @param sys_errno 系统 errno，0 表示不附加
  */
-inline std::string ErrorCodeMessage(ErrorCode ec, int sys_errno = 0)
-{
-    std::string msg = ErrorCodeName(ec);
-    if (sys_errno != 0)
-    {
-        msg += ": ";
-        msg += std::strerror(sys_errno);
-    }
-    return msg;
-}
-
+std::string ErrorCodeMessage(ErrorCode ec, int sys_errno = 0);
 }  // namespace shm
 
 #endif  // SHM_IPC_ERROR_H_

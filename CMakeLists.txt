@@ -15,8 +15,13 @@ if(SHM_IPC_SANITIZE)
     add_link_options(-fsanitize=${SHM_IPC_SANITIZE})
 endif()
 
-add_library(shm_ipc INTERFACE)
-target_include_directories(shm_ipc INTERFACE include/)
+add_library(shm_ipc STATIC
+    include/shm_ipc/common.cc
+    include/shm_ipc/error.cc
+    include/shm_ipc/detail/fd_exchange.cc)
+target_include_directories(shm_ipc PUBLIC include/)
+# 库本身不使用异常；各使用方按需自行设置
+target_compile_options(shm_ipc PRIVATE -fno-exceptions)
 # 接口层只用系统头，保持无外部依赖
 find_package(Threads REQUIRED)
 target_link_libraries(shm_ipc INTERFACE Threads::Threads)
