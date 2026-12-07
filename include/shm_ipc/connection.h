@@ -231,14 +231,10 @@ class Connection : public detail::NonCopyable
         if (send_reserved_)
             return ErrorCode::kWouldBlock;
         const auto size = static_cast<uint32_t>(sizeof(MsgHeader) + payload_len);
-        send_batch_     = Access::StartWrite(channel_);
-        if (send_batch_.FreeBytes() < size)
-            return ErrorCode::kWouldBlock;
-        auto* direct = send_batch_.Reserve(size);
+        auto* direct    = send_batch_.Reserve(size);
         if (!direct)
         {
-            // 非镜像映射下跨环尾：没有连续空间可用，调用方可改用 TrySend。
-            send_batch_ = Writer{};
+            // 环空间不足，或非镜像映射下跨环尾没有连续空间：调用方可改用 TrySend。
             return ErrorCode::kWouldBlock;
         }
         const MsgHeader header{static_cast<uint32_t>(payload_len), sequence_};
@@ -269,7 +265,7 @@ class Connection : public detail::NonCopyable
         if (!send_reserved_)
             return;
         send_reserved_ = false;
-        send_batch_    = Writer{};
+        send_batch_.Cancel();
     }
     /// @brief 可写缓冲区重载：避免模板重载决议把缓冲区当成 POD 消息
     [[nodiscard]]
@@ -394,7 +390,8 @@ class Connection : public detail::NonCopyable
             return closed_ ? terminal_ : ErrorCode::kNotInitialized;
         if (send_reserved_)
             return ErrorCode::kWouldBlock;  // 写位置已被 ReserveSend 占用
-        auto batch       = Access::StartWrite(channel_);
+        // 写入器随连接长期持有：读位置快照跨批发复用，不必每条消息都重读对端缓存行。
+        auto& batch      = send_batch_;
         ErrorCode result = ErrorCode::kOk;
         std::size_t done = 0;
         while (done < count)
@@ -492,7 +489,7 @@ class Connection : public detail::NonCopyable
     bool socket_connect_pending_   = false;
     bool busy_polling_             = false;
     Reactor* reactor_              = nullptr;
-    Writer send_batch_;               ///< 写侧批量写入器，仅在 ReserveSend 期间使用
+    Writer send_batch_;               ///< 写侧批量写入器，握手完成后绑定、随连接长期持有
     uint32_t reserved_size_ = 0;      ///< 当前预留的整帧长度（含帧头）
     bool send_reserved_     = false;  ///< 是否有未提交的预留
 };

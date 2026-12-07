@@ -125,7 +125,7 @@ class ChannelBatchWriter
     }
 
     [[nodiscard]]
-    uint64_t FreeBytes() const noexcept
+    uint64_t FreeBytes() noexcept
     {
         return batch_.FreeBytes();
     }

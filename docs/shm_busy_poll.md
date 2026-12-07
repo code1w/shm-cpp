@@ -19,7 +19,7 @@ peer.SetBusyPolling(true);   // 之后不再进入 poll 等待
 
 ## 运行机制
 
-`SetBusyPolling(true)` 在连接已建立时调用 `RingChannel::SetReaderPolling()`，把共享环的 `reader_wait` 置为 awake 且不再武装睡眠；对端沿用 `ShouldNotify` 协议，发现读方 awake 就跳过 eventfd 写入。轮询方直接 `TryReceiveBatch`（Peek / 解析 / `CommitRead`），不读取通知 fd。共享内存布局和握手协议均未改变。
+`SetBusyPolling(true)` 在连接已建立时调用 `RingChannel::SetReaderPolling()`，把共享环的 `reader_wait` 置为 polling（永不睡眠，且不再武装等待）；对端沿用 `ShouldNotify` 协议，读到 polling 直接返回——既不写 eventfd，也不执行通知路径上的 seq_cst 栅栏（轮询读方永不睡眠，与发布不构成丢唤醒竞争）。轮询方直接 `TryReceiveBatch`（Peek / 解析 / `CommitRead`），不读取通知 fd。共享内存布局和握手协议均未改变。
 
 忙轮询的循环由调用方编写：反复调用 `TryReceiveBatch` 直到返回 `kWouldBlock`，此时不要再调用 `Reactor::Wait`（那会引入一次 `poll` 系统调用），直接进入下一轮。`bench_reactor_server` / `bench_reactor_echo` 是这种写法的参考实现。
 

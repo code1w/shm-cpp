@@ -346,7 +346,7 @@ store write_pos  [release]  ③
 
 ### 4.7 BatchWriter — 批量写入与 Reserve 直写
 
-单次 `TryWrite` 需要 3 次原子操作（load `write_pos`、load `read_pos`、store `write_pos`）。`BatchWriter` 在构造时快照一次 `read_pos`，写入期间只在本地追踪 `write_pos`，`Flush` 时一次 release store，把 N 次写入的原子操作降到 2：
+单次 `TryWrite` 需要 3 次原子操作（load `write_pos`、load `read_pos`、store `write_pos`）。`BatchWriter` 在构造时快照一次 `read_pos`，写入期间只在本地追踪 `write_pos`，`Flush` 时一次 release store，把 N 次写入的原子操作降到 2。快照只在"环看似过半"（`w_ - r_ > Capacity/2`）时才重新读取：对端只会推进 `read_pos`，旧快照算出的占用是安全上界，未过半时任何合法写入（≤ Capacity/2）必然放得下，所以 `Reserve` / `TryWrite` / `FreeBytes` 的判定结果与每次重读完全等价，而长期持有写入器的一方（`Connection`）在正常负载下不再触碰对端刚写过的缓存行：
 
 ```cpp
 RingChannel::ChannelBatchWriter batch;

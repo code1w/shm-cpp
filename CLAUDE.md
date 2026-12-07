@@ -117,6 +117,8 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - 按需通知（reader_wait）— RingHeader 增加独立缓存行的 `reader_wait`（192B）；读方读空后经 `RingChannel::PrepareWait(seen_write)`（置标志 → seq_cst 栅栏 → 复查 write_pos）声明睡眠，写方 `NotifyPeer` 内 `Ring::ShouldNotify` 仅在读方等待时写一次 eventfd。初值 `kReaderNotifyAlways`，未调用 PrepareWait 的读方（test_codec 等裸通道使用者）行为不变。`Connection::TryReceiveBatch` 已接入；基线 `seen` 必须在读环**之前**取，否则丢唤醒（test_ringbuf_boundary Test 17/18 回归）
 - Ring capacity must be power of 2 (bitmask for physical offset)
 - Max single message = Capacity/2 (guarantees contiguous free space always available); `ChannelBatchWriter` 分块写入可接近 Capacity，FrameReader 的 -3 上限为 Cap - 8
+- 轮询读方免栅栏 — `SetBusyPolling` 把 `reader_wait` 置为 `kReaderPolling`，`ShouldNotify` 读到该状态直接返回，不执行 seq_cst 栅栏也不写 eventfd：轮询读方永不睡眠，与发布不构成 Dekker 竞争，读到旧值只会多写一次通知。非 busy 路径的写侧栅栏不能删——读方会从 awake 迁移到 waiting，栅栏是防丢唤醒的必要条件
+- 写侧 `read_pos` 快照只在环过半时刷新 — `Connection` 的 `send_batch_` 在握手完成时绑定并随连接移动，`BatchWriter` 的 `Reserve`/`TryWrite`/`FreeBytes` 只在 `w_ - r_ > Capacity/2` 时重读对端 `read_pos`。对端只会推进 `read_pos`，旧快照算出的占用是安全上界；未过半时任何合法写入（≤ Capacity/2）必然放得下，所以判定结果与每次重读完全等价，而正常负载下写侧不再每条消息都吃一次对端刚写过的缓存行的跨核 miss。`FreeBytes` 因此不再是 `const`（它现在会刷新快照）
 - Pure byte-stream ring buffer — no framing at ringbuf layer; codec layer adds type-tagged frames on top
 - 库代码不再使用异常 — `codec.h::Send` 直接 `StartBatch` + `TryWrite(header)` + `TryWrite(payload)` + `Flush`，任一 TryWrite 失败即 `Cancel()` 返回 -1，不发布半截帧；带回调的 `SendFrame`/`SendFrameBatch` 已删除
 - memfd 创建即封印（F_SEAL_SHRINK|F_SEAL_GROW）— 防恶意对端握手后 ftruncate 缩小文件使接收方读映射越界（SIGBUS）；seal 不影响已建立的可写映射

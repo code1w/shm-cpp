@@ -32,7 +32,8 @@ Connection::Connection(Connection&& other) noexcept
       local_prepared_(other.local_prepared_),
       socket_connect_pending_(other.socket_connect_pending_),
       busy_polling_(other.busy_polling_),
-      reactor_(other.reactor_)
+      reactor_(other.reactor_),
+      send_batch_(std::move(other.send_batch_))
 {
     // 通道对象已经接管 fd 与映射，原对象只剩一个"已关闭"的空壳。
     other.fallback_          = nullptr;
@@ -45,7 +46,6 @@ Connection::Connection(Connection&& other) noexcept
     other.reactor_           = nullptr;
     // 未提交的零拷贝预留随移动一起作废：写位置不再归本对象所有。
     other.send_reserved_ = false;
-    other.send_batch_    = Writer{};
     if (reactor_)
         RegisterChannels();
 }
@@ -62,6 +62,7 @@ Connection& Connection::operator=(Connection&& other) noexcept
     write_buffer_            = nullptr;
     write_buffer_size_       = 0;
     channel_                 = std::move(other.channel_);
+    send_batch_              = std::move(other.send_batch_);
     socket_                  = std::move(other.socket_);
     timeout_                 = std::move(other.timeout_);
     socket_channel_          = std::move(other.socket_channel_);
@@ -92,7 +93,6 @@ Connection& Connection::operator=(Connection&& other) noexcept
     other.handshaking_       = false;
     other.reactor_           = nullptr;
     other.send_reserved_     = false;
-    other.send_batch_        = Writer{};
     if (reactor_)
         RegisterChannels();
     return *this;
@@ -283,6 +283,7 @@ void Connection::ProgressHandshake() noexcept
     socket_channel_.EnableReading();
     handshaking_ = false;
     established_ = true;
+    send_batch_ = Access::StartWrite(channel_);
     RegisterChannels();
 }
 

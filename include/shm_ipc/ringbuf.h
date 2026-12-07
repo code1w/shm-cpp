@@ -33,6 +33,7 @@ namespace shm {
 inline constexpr uint32_t kReaderAwake        = 0;
 inline constexpr uint32_t kReaderWaiting      = 1;
 inline constexpr uint32_t kReaderNotifyAlways = 2;
+inline constexpr uint32_t kReaderPolling      = 3;  ///< 读方忙轮询，永不睡眠
 
 struct alignas(64) RingHeader
 {
@@ -183,6 +184,7 @@ class BatchWriter
         if (data == nullptr)
             return -1;
 
+        RefreshReadPos();
         if (w_ - r_ > Capacity || len > Capacity - (w_ - r_))
         {
             return -1;
@@ -273,10 +275,11 @@ class BatchWriter
         reserved_len_ = 0;
     }
 
-    /** @brief 当前可写入的剩余字节数 */
+    /** @brief 当前可写入的剩余字节数（环看似过半时才重新读取对端读位置） */
     [[nodiscard]]
-    uint64_t FreeBytes() const noexcept
+    uint64_t FreeBytes() noexcept
     {
+        RefreshReadPos();
         const uint64_t used = w_ - r_;
         return used <= Capacity ? Capacity - used : 0;
     }
@@ -290,6 +293,7 @@ class BatchWriter
             return nullptr;
         if (len == 0 || len > kMaxWriteSize)
             return nullptr;
+        RefreshReadPos();
         if (w_ - r_ > Capacity || len > Capacity - (w_ - r_))
             return nullptr;
         const std::size_t phys_w = RingPhys<Capacity>(w_);
@@ -315,6 +319,14 @@ class BatchWriter
     }
 
  private:
+    // 对端只会推进 read_pos，旧快照算出的占用是安全上界；环未过半时任何合法写入
+    // （≤ Capacity/2）必然放得下，写侧因此不必每条消息都重读对端刚写过的缓存行。
+    void RefreshReadPos() noexcept
+    {
+        if (w_ - r_ > Capacity / 2)
+            r_ = hdr_->read_pos.load(std::memory_order_acquire);
+    }
+
     RingHeader* hdr_       = nullptr;  ///< 为空表示惰性写入器
     char* base_            = nullptr;  ///< 数据区起始指针
     bool mirrored_         = false;    ///< 数据区是否做了镜像映射（可单次跨尾拷贝）
@@ -618,7 +630,7 @@ class RingBuf
     static void SetReaderPolling(void* shm)
     {
         auto* hdr = detail::RingHdr(shm);
-        hdr->reader_wait.store(kReaderAwake, std::memory_order_relaxed);
+        hdr->reader_wait.store(kReaderPolling, std::memory_order_relaxed);
     }
 
     /**
@@ -643,6 +655,9 @@ class RingBuf
     static bool ShouldNotify(void* shm)
     {
         auto* hdr = detail::RingHdr(shm);
+        // 轮询读方永不睡眠，与本次发布不构成 Dekker 竞争：免栅栏、免通知。
+        if (hdr->reader_wait.load(std::memory_order_relaxed) == kReaderPolling)
+            return false;
         std::atomic_thread_fence(std::memory_order_seq_cst);
         const uint32_t v = hdr->reader_wait.load(std::memory_order_relaxed);
         if (v == kReaderAwake)

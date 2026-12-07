@@ -25,6 +25,11 @@ void Run(bool mirror, uint64_t seed, uint64_t origin) {
     int count = 0;
     std::mt19937_64 rng(seed);
     active_seed = seed; active_capacity=C; active_mirror=mirror; active_origin=origin;
+    // The writer re-reads the peer's read_pos only when its snapshot makes the ring look
+    // more than half full; before that any legal write fits, so the stale snapshot is harmless.
+    auto sync_snapshot = [&] {
+        if(batch && written+pending.size()-snapshot_read>C/2) snapshot_read=consumed;
+    };
     auto verify = [&] {
         MODEL_CHECK(R::Available(f.Get()) == visible.size());
         MODEL_CHECK(R::FreeSpace(f.Get()) == C - visible.size());
@@ -46,6 +51,7 @@ void Run(bool mirror, uint64_t seed, uint64_t origin) {
         if(batch) {
             MODEL_CHECK(batch->PendingBytes()==pending.size());
             MODEL_CHECK(batch->Count()==count);
+            sync_snapshot();
             MODEL_CHECK(batch->FreeBytes()==C-(written+pending.size()-snapshot_read));
         }
     };
@@ -64,6 +70,7 @@ void Run(bool mirror, uint64_t seed, uint64_t origin) {
             batch=std::make_unique<typename R::BatchWriter>(f.Get(),mirror);
             snapshot_read=consumed;
         } else if(op<=2) {
+            sync_snapshot();
             size_t used=batch ? written+pending.size()-snapshot_read : visible.size();
             bool ok=len>0 && len<=C/2 && len<=C-used;
             int rc=batch ? batch->TryWrite(data.data(),len) : R::TryWrite(f.Get(),data.data(),len);
@@ -73,6 +80,7 @@ void Run(bool mirror, uint64_t seed, uint64_t origin) {
                 else { visible.insert(visible.end(),data.begin(),data.end()); written+=len; }
             }
         } else if(op==3 && batch) {
+            sync_snapshot();
             size_t used=written+pending.size()-snapshot_read;
             // Physical-tail calculation is only used for the API's contiguous
             // reservation precondition, never for oracle byte placement.
@@ -152,6 +160,7 @@ void OverflowCases(bool mirror) {
         MODEL_CHECK(std::all_of(out.begin(),out.end(),[](unsigned char v){return v==0xA7;}));
         MODEL_CHECK(R::ReadPos(f.Get())==origin+C && R::FreeSpace(f.Get())==C);
         MODEL_CHECK(R::ArmReaderWait(f.Get(),R::ReadPos(f.Get())));
+        R::SetReaderPolling(f.Get()); MODEL_CHECK(!R::ShouldNotify(f.Get())); // 轮询读方免栅栏、免通知
     }
 }
 
@@ -184,17 +193,20 @@ template<size_t C> void SnapshotAndReserve(bool mirror) {
         MODEL_CHECK(R::ReadExact(f.Get(),out.data(),64)==0 && out==first);
         MODEL_CHECK(R::Available(f.Get())==0);
     }
-    // A live writer's read snapshot must remain conservative after reclamation.
+    // A live writer whose snapshot says the ring is more than half full re-reads the
+    // peer's read_pos before deciding, so reclaimed space is visible without a new writer.
     std::vector<unsigned char> data(C/2,0x71), all(C);
-    // Reconstruct a fresh writer before filling the ring.
     {
         typename R::BatchWriter fill(f.Get(),mirror);
         MODEL_CHECK(fill.TryWrite(data.data(),data.size())==0);
         MODEL_CHECK(fill.TryWrite(data.data(),data.size())==0);
         MODEL_CHECK(fill.Flush()==2);
         MODEL_CHECK(R::ReadExact(f.Get(),all.data(),C)==0);
-        MODEL_CHECK(fill.TryWrite(data.data(),1)==-1); // stale snapshot says full
-        // End the writer's active scope before constructing a replacement writer.
+        MODEL_CHECK(fill.FreeBytes()==C);              // crowded look triggers the re-read
+        MODEL_CHECK(fill.TryWrite(data.data(),1)==0);  // reclaimed space is usable
+        MODEL_CHECK(fill.Flush()==1);
+        unsigned char reclaimed=0;
+        MODEL_CHECK(R::ReadExact(f.Get(),&reclaimed,1)==0 && reclaimed==0x71);
         fill.Cancel();
     }
     typename R::BatchWriter fresh(f.Get(),mirror);
