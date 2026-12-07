@@ -4,6 +4,7 @@
 
 当前目录：
 
+- `2026-12-07_shm_vs_socket_sizes/` — SHM（readiness 接口，busy，batch=1）vs Unix socket 的 15 档包长扫描（64 B – 1 MiB）：RTT、RPC/s、双向吞吐与加速比，附 5 轮复测的离散度。
 - `2026-12-07_perf/` — 热路径提效：轮询读方免栅栏、写侧 `read_pos` 快照过半才刷新、`-mtune` 调优对 1 KiB 常量 memcpy 代码生成的影响。同会话交替对比 `d9934b13`：batch 1–64 +25.4%，batch=1 +7.5%；另列分项计量与未采用项。
 
 历史：

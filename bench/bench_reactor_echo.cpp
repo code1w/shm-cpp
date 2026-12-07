@@ -1,7 +1,9 @@
 // readiness 模型的 1KiB 随机 batch 回显基准（客户端）。
 //
-// 用法：./bench_reactor_echo PATH BUSY BATCH_MAX SECONDS SEED [BATCH_MIN]
+// 用法：./bench_reactor_echo PATH BUSY BATCH_MAX SECONDS SEED [BATCH_MIN] [PAYLOAD_BYTES]
 //   BUSY=1 时客户端持续轮询，不进入 poll 等待。
+//   PAYLOAD_BYTES>0 时改为发送该长度的原始负载（前 8 字节放序号，回显时校验），
+//   用于按包长扫描；缺省为带类型标签的 1028 字节 EchoMessage。
 //
 // 负载与口径：1KiB 消息、随机 batch、
 // 每条消息记录发出到收到自身回声的时间，输出同一份 JSON 字段。
@@ -13,6 +15,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <memory>
 
 #include "controlled_message.h"
 #include "random_batch.h"
@@ -73,10 +77,19 @@ struct benchmark
     uint64_t seed;
     double seconds;
     bool busy = false, measuring = false, completed = false, failed = false;
-    benchmark(unsigned high, double duration, uint64_t initial_seed, bool spin, unsigned low = 1) noexcept
+    std::unique_ptr<char[]> payload;  // 原始负载模式（payload_bytes>0）的发送缓冲区
+    uint32_t payload_bytes = 0;
+    benchmark(unsigned high, double duration, uint64_t initial_seed, bool spin, unsigned low = 1,
+              uint32_t raw_bytes = 0) noexcept
         : batches(low, high, initial_seed), seed(initial_seed), seconds(duration), busy(spin)
     {
         std::memset(outgoing.payload, 42, sizeof(outgoing.payload));
+        if (raw_bytes)
+        {
+            payload_bytes = raw_bytes;
+            payload.reset(new char[raw_bytes]());
+            std::memset(payload.get(), 42, raw_bytes);
+        }
     }
     void fail(E ec) noexcept
     {
@@ -104,10 +117,19 @@ struct benchmark
     {
         while (sent < target)
         {
-            outgoing.sequence = sent;
             if (measuring && sample(sent))
                 timestamps[sent % timestamps.size()] = now();
-            const auto ec = peer.TrySend(outgoing);
+            E ec;
+            if (payload_bytes)
+            {
+                std::memcpy(payload.get(), &sent, sizeof(sent));  // 序号放在负载前 8 字节
+                ec = peer.TrySend(shm::ConstBuffer{payload.get(), payload_bytes});
+            }
+            else
+            {
+                outgoing.sequence = sent;
+                ec                = peer.TrySend(outgoing);
+            }
             if (ec == E::kOk)
             {
                 ++sent;
@@ -133,16 +155,25 @@ struct benchmark
         for (std::size_t i = 0; i < count; ++i)
         {
             const auto arrival = now();
-            BenchmarkMessage message;
-            if (shm::PodMessageCodec<BenchmarkMessage>{}.Decode(views[i].bytes, message) != E::kOk)
+            if (payload_bytes)
             {
-                fail(E::kProtocol);
-                return;
+                uint64_t sequence = 0;
+                std::memcpy(&sequence, views[i].bytes.data, sizeof(sequence));
+                if (views[i].bytes.size != payload_bytes || sequence != received)
+                {
+                    fail(E::kProtocol);
+                    return;
+                }
             }
-            if (message.sequence != received)
+            else
             {
-                fail(E::kProtocol);
-                return;
+                BenchmarkMessage message;
+                if (shm::PodMessageCodec<BenchmarkMessage>{}.Decode(views[i].bytes, message) != E::kOk ||
+                    message.sequence != received)
+                {
+                    fail(E::kProtocol);
+                    return;
+                }
             }
             if (measuring)
             {
@@ -206,8 +237,9 @@ int main(int argc, char** argv)
     const double seconds = argc > 4 ? std::atof(argv[4]) : 10.0;
     const uint64_t seed  = argc > 5 ? std::strtoull(argv[5], nullptr, 10) : 1;
     const unsigned low   = argc > 6 ? static_cast<unsigned>(std::atoi(argv[6])) : 1;
+    const auto raw_bytes = argc > 7 ? static_cast<uint32_t>(std::strtoul(argv[7], nullptr, 10)) : 0u;
 
-    benchmark bench(high, seconds, seed, busy, low);
+    benchmark bench(high, seconds, seed, busy, low, raw_bytes);
     const auto ec = bench.peer.Connect(shm::Endpoint(path));
     if (ec != E::kOk)
     {
@@ -239,13 +271,14 @@ int main(int argc, char** argv)
         return 1;
     const auto elapsed = static_cast<double>(bench.end - bench.start) / 1e9;
     std::printf("{\"rpc_s\":%.3f,\"messages\":%llu,\"seconds\":%f,\"p50_ns\":%llu,\"p99_ns\":%llu,\"samples\":%llu,"
-                "\"batch_mean\":%f,\"prefix_count\":%llu,\"prefix_hash\":%llu}\n",
+                "\"batch_mean\":%f,\"prefix_count\":%llu,\"prefix_hash\":%llu,\"payload_bytes\":%u}\n",
                 bench.measured / elapsed, static_cast<unsigned long long>(bench.measured), elapsed,
                 static_cast<unsigned long long>(bench.latency.percentile(0.5)),
                 static_cast<unsigned long long>(bench.latency.percentile(0.99)),
                 static_cast<unsigned long long>(bench.latency.samples),
                 bench.batch_count ? static_cast<double>(bench.batch_messages) / bench.batch_count : 0.0,
                 static_cast<unsigned long long>(bench.prefix_count),
-                static_cast<unsigned long long>(bench.prefix_hash));
+                static_cast<unsigned long long>(bench.prefix_hash),
+                static_cast<unsigned>(bench.payload_bytes ? bench.payload_bytes : kBenchmarkEncodedBytes));
     return 0;
 }

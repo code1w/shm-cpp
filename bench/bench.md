@@ -6,10 +6,10 @@
 
 | 目标 | 内容 |
 | --- | --- |
-| `bench_shm` / `bench_socket` | 裸传输层 ping-pong：`fork()` + `socketpair()`。SHM 侧零拷贝读（`peek_read`/`commit_read`）+ busy-poll，无 eventfd；socket 侧为 Unix socket echo。输出 RTT 与吞吐。`bench_socket [CLIENT_CPU] [SERVER_CPU]` 可把两端分别绑核（缺省不绑） |
+| `bench_shm` / `bench_socket` | 裸传输层 ping-pong：`fork()` + `socketpair()`。SHM 侧零拷贝读（`peek_read`/`commit_read`）+ busy-poll，无 eventfd；socket 侧为 Unix socket echo。输出 RTT 与吞吐。`bench_socket [CLIENT_CPU] [SERVER_CPU]` 可把两端分别绑核（缺省不绑）；`bench_socket CLIENT_CPU SERVER_CPU MSG_SIZE [ROUNDS]` 只跑一档包长，用于与 SHM 逐档对比 |
 | `bench_batch` | 单向写入：逐条写入 vs 批量写入，见 [bench_batch.md](bench_batch.md) |
 | `bench_codec` | `Encode` / `Decode` 内存往返，`Send` + `FrameReader` 跨进程 vs 裸 `TryWrite` 的逐帧开销 |
-| `bench_reactor_server` / `bench_reactor_echo` | readiness 接口 1KiB 随机 batch echo：双方批量收割 + 批量发布，客户端输出 JSON（`rpc_s`、`p50_ns`、`p99_ns`、`batch_mean`）。`BATCH_MAX` 上限 2^20，超过环容量（约 8180 条）的 batch 由背压分多次 flush |
+| `bench_reactor_server` / `bench_reactor_echo` | readiness 接口 1KiB 随机 batch echo：双方批量收割 + 批量发布，客户端输出 JSON（`rpc_s`、`p50_ns`、`p99_ns`、`batch_mean`、`payload_bytes`）。`BATCH_MAX` 上限 2^20，超过环容量（约 8180 条）的 batch 由背压分多次 flush。末位可选参数 `PAYLOAD_BYTES` 指定后改为发送该长度的原始负载（前 8 字节放序号），用于按包长扫描 |
 | `bench_decoded_server` | 与 `bench_reactor_server` 同源，服务端先解码为 POD 再回复（`SHM_ECHO_DECODE_REPLY`），用于评估 codec 开销 |
 
 ### 运行 readiness 风格基准
@@ -27,7 +27,7 @@ taskset -c 13 build/bench_reactor_echo /tmp/shm-bench.socket 1 1 10 1       # ba
 
 ## 归档结果
 
-见 [results/README.md](results/README.md)。当前只保留最近一次：`2026-12-07_perf/`（热路径提效：同会话交替对比 `d9934b13`，batch 1–64 +25.4%、batch=1 +7.5%，含分项计量与未采用项）。之前的 socket 对照与拆分代价记录见 git 历史（`0b92b5c3`）。
+见 [results/README.md](results/README.md)。当前保留两个目录：`2026-12-07_shm_vs_socket_sizes/`（SHM vs Unix socket 的 15 档包长扫描，64 B – 1 MiB）与 `2026-12-07_perf/`（热路径提效：同会话交替对比 `d9934b13`，batch 1–64 +25.4%、batch=1 +7.5%，含分项计量与未采用项）。之前的 socket 对照与拆分代价记录见 git 历史（`0b92b5c3`）。
 
 ## 历史数据：裸 ring vs Unix socket
 

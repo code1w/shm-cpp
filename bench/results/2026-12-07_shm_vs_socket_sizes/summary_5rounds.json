@@ -1,0 +1,386 @@
+{
+ "date": "2026-12-07",
+ "message_bytes_note": "SHM \u5e27\u4e3a [8B MsgHeader][payload]\uff0c\u8868\u4e2d\u5305\u957f\u4e3a payload\uff1bsocket \u4e3a\u540c\u957f\u5ea6\u88f8\u5b57\u8282",
+ "socket_rounds": 3,
+ "shm_rounds": 5,
+ "shm_seconds_per_run": 6,
+ "server_cpu": 9,
+ "client_cpu": 13,
+ "sizes": [
+  {
+   "size": 64,
+   "socket_rtt_ns": 8609,
+   "shm_rtt_ns": 417,
+   "rtt_speedup": 20.64,
+   "socket_rpc_s": 116158,
+   "shm_rpc_s": 2396975,
+   "socket_mbps_bidir": 14.2,
+   "shm_mbps_bidir": 292.6,
+   "throughput_speedup": 20.63,
+   "shm_p50_ns": 380,
+   "shm_p99_ns": 592,
+   "socket_runs_rtt_ns": [
+    8993,
+    8609,
+    8605
+   ],
+   "shm_runs_rpc_s": [
+    2446562,
+    2428535,
+    1723089,
+    1794284,
+    2396975
+   ]
+  },
+  {
+   "size": 128,
+   "socket_rtt_ns": 8609,
+   "shm_rtt_ns": 568,
+   "rtt_speedup": 15.15,
+   "socket_rpc_s": 116158,
+   "shm_rpc_s": 1759221,
+   "socket_mbps_bidir": 28.4,
+   "shm_mbps_bidir": 429.5,
+   "throughput_speedup": 15.14,
+   "shm_p50_ns": 520,
+   "shm_p99_ns": 704,
+   "socket_runs_rtt_ns": [
+    8609,
+    8712,
+    8598
+   ],
+   "shm_runs_rpc_s": [
+    1701071,
+    1785296,
+    1765756,
+    1759221,
+    1704038
+   ]
+  },
+  {
+   "size": 256,
+   "socket_rtt_ns": 8636,
+   "shm_rtt_ns": 593,
+   "rtt_speedup": 14.56,
+   "socket_rpc_s": 115794,
+   "shm_rpc_s": 1686321,
+   "socket_mbps_bidir": 56.5,
+   "shm_mbps_bidir": 823.4,
+   "throughput_speedup": 14.56,
+   "shm_p50_ns": 544,
+   "shm_p99_ns": 728,
+   "socket_runs_rtt_ns": [
+    8636,
+    8736,
+    8636
+   ],
+   "shm_runs_rpc_s": [
+    1674233,
+    1965465,
+    1686321,
+    1663738,
+    1910191
+   ]
+  },
+  {
+   "size": 512,
+   "socket_rtt_ns": 8711,
+   "shm_rtt_ns": 620,
+   "rtt_speedup": 14.06,
+   "socket_rpc_s": 114797,
+   "shm_rpc_s": 1613731,
+   "socket_mbps_bidir": 112.1,
+   "shm_mbps_bidir": 1575.9,
+   "throughput_speedup": 14.06,
+   "shm_p50_ns": 560,
+   "shm_p99_ns": 904,
+   "socket_runs_rtt_ns": [
+    8635,
+    8751,
+    8711
+   ],
+   "shm_runs_rpc_s": [
+    1607116,
+    1609200,
+    1613731,
+    1659380,
+    1629047
+   ]
+  },
+  {
+   "size": 1024,
+   "socket_rtt_ns": 8750,
+   "shm_rtt_ns": 796,
+   "rtt_speedup": 11.0,
+   "socket_rpc_s": 114286,
+   "shm_rpc_s": 1256783,
+   "socket_mbps_bidir": 223.2,
+   "shm_mbps_bidir": 2454.7,
+   "throughput_speedup": 11.0,
+   "shm_p50_ns": 744,
+   "shm_p99_ns": 1216,
+   "socket_runs_rtt_ns": [
+    8820,
+    8749,
+    8750
+   ],
+   "shm_runs_rpc_s": [
+    1194109,
+    1210179,
+    1289838,
+    1256783,
+    1290158
+   ]
+  },
+  {
+   "size": 2048,
+   "socket_rtt_ns": 8955,
+   "shm_rtt_ns": 1114,
+   "rtt_speedup": 8.04,
+   "socket_rpc_s": 111669,
+   "shm_rpc_s": 897639,
+   "socket_mbps_bidir": 436.2,
+   "shm_mbps_bidir": 3506.4,
+   "throughput_speedup": 8.04,
+   "shm_p50_ns": 1072,
+   "shm_p99_ns": 1664,
+   "socket_runs_rtt_ns": [
+    8955,
+    8943,
+    9024
+   ],
+   "shm_runs_rpc_s": [
+    808639,
+    906397,
+    897940,
+    896817,
+    897639
+   ]
+  },
+  {
+   "size": 4096,
+   "socket_rtt_ns": 9773,
+   "shm_rtt_ns": 1638,
+   "rtt_speedup": 5.97,
+   "socket_rpc_s": 102323,
+   "shm_rpc_s": 610422,
+   "socket_mbps_bidir": 799.4,
+   "shm_mbps_bidir": 4768.9,
+   "throughput_speedup": 5.97,
+   "shm_p50_ns": 1568,
+   "shm_p99_ns": 2336,
+   "socket_runs_rtt_ns": [
+    9695,
+    9773,
+    9991
+   ],
+   "shm_runs_rpc_s": [
+    755156,
+    568917,
+    605597,
+    622684,
+    610422
+   ]
+  },
+  {
+   "size": 8192,
+   "socket_rtt_ns": 13639,
+   "shm_rtt_ns": 2920,
+   "rtt_speedup": 4.67,
+   "socket_rpc_s": 73319,
+   "shm_rpc_s": 342523,
+   "socket_mbps_bidir": 1145.6,
+   "shm_mbps_bidir": 5351.9,
+   "throughput_speedup": 4.67,
+   "shm_p50_ns": 2880,
+   "shm_p99_ns": 3456,
+   "socket_runs_rtt_ns": [
+    13639,
+    13463,
+    20099
+   ],
+   "shm_runs_rpc_s": [
+    449126,
+    323560,
+    323780,
+    342523,
+    346506
+   ]
+  },
+  {
+   "size": 16384,
+   "socket_rtt_ns": 19390,
+   "shm_rtt_ns": 5196,
+   "rtt_speedup": 3.73,
+   "socket_rpc_s": 51573,
+   "shm_rpc_s": 192442,
+   "socket_mbps_bidir": 1611.6,
+   "shm_mbps_bidir": 6013.8,
+   "throughput_speedup": 3.73,
+   "shm_p50_ns": 5184,
+   "shm_p99_ns": 6144,
+   "socket_runs_rtt_ns": [
+    19390,
+    19682,
+    19136
+   ],
+   "shm_runs_rpc_s": [
+    265806,
+    184139,
+    185542,
+    192442,
+    197746
+   ]
+  },
+  {
+   "size": 32768,
+   "socket_rtt_ns": 22373,
+   "shm_rtt_ns": 9507,
+   "rtt_speedup": 2.35,
+   "socket_rpc_s": 44697,
+   "shm_rpc_s": 105183,
+   "socket_mbps_bidir": 2793.5,
+   "shm_mbps_bidir": 6573.9,
+   "throughput_speedup": 2.35,
+   "shm_p50_ns": 9472,
+   "shm_p99_ns": 13696,
+   "socket_runs_rtt_ns": [
+    21490,
+    22373,
+    22428
+   ],
+   "shm_runs_rpc_s": [
+    159850,
+    104794,
+    65544,
+    105183,
+    105296
+   ]
+  },
+  {
+   "size": 65536,
+   "socket_rtt_ns": 32487,
+   "shm_rtt_ns": 17284,
+   "rtt_speedup": 1.88,
+   "socket_rpc_s": 30782,
+   "shm_rpc_s": 57857,
+   "socket_mbps_bidir": 3847.7,
+   "shm_mbps_bidir": 7232.1,
+   "throughput_speedup": 1.88,
+   "shm_p50_ns": 17152,
+   "shm_p99_ns": 25344,
+   "socket_runs_rtt_ns": [
+    32487,
+    32408,
+    33412
+   ],
+   "shm_runs_rpc_s": [
+    80881,
+    56166,
+    62584,
+    57711,
+    57857
+   ]
+  },
+  {
+   "size": 131072,
+   "socket_rtt_ns": 38786,
+   "shm_rtt_ns": 35596,
+   "rtt_speedup": 1.09,
+   "socket_rpc_s": 25782,
+   "shm_rpc_s": 28093,
+   "socket_mbps_bidir": 6445.6,
+   "shm_mbps_bidir": 7023.3,
+   "throughput_speedup": 1.09,
+   "shm_p50_ns": 35328,
+   "shm_p99_ns": 46592,
+   "socket_runs_rtt_ns": [
+    38016,
+    38786,
+    41184
+   ],
+   "shm_runs_rpc_s": [
+    27899,
+    28093,
+    34123,
+    27403,
+    35239
+   ]
+  },
+  {
+   "size": 262144,
+   "socket_rtt_ns": 77965,
+   "shm_rtt_ns": 64474,
+   "rtt_speedup": 1.21,
+   "socket_rpc_s": 12826,
+   "shm_rpc_s": 15510,
+   "socket_mbps_bidir": 6413.1,
+   "shm_mbps_bidir": 7755.1,
+   "throughput_speedup": 1.21,
+   "shm_p50_ns": 65024,
+   "shm_p99_ns": 80896,
+   "socket_runs_rtt_ns": [
+    68897,
+    85288,
+    77965
+   ],
+   "shm_runs_rpc_s": [
+    15510,
+    13219,
+    16891,
+    13875,
+    22582
+   ]
+  },
+  {
+   "size": 524288,
+   "socket_rtt_ns": 152963,
+   "shm_rtt_ns": 130220,
+   "rtt_speedup": 1.17,
+   "socket_rpc_s": 6538,
+   "shm_rpc_s": 7679,
+   "socket_mbps_bidir": 6537.5,
+   "shm_mbps_bidir": 7679.3,
+   "throughput_speedup": 1.17,
+   "shm_p50_ns": 133120,
+   "shm_p99_ns": 157696,
+   "socket_runs_rtt_ns": [
+    145712,
+    152963,
+    191298
+   ],
+   "shm_runs_rpc_s": [
+    7066,
+    7024,
+    7922,
+    7679,
+    12236
+   ]
+  },
+  {
+   "size": 1048576,
+   "socket_rtt_ns": 263832,
+   "shm_rtt_ns": 369080,
+   "rtt_speedup": 0.71,
+   "socket_rpc_s": 3790,
+   "shm_rpc_s": 2709,
+   "socket_mbps_bidir": 7580.6,
+   "shm_mbps_bidir": 5418.9,
+   "throughput_speedup": 0.71,
+   "shm_p50_ns": 372736,
+   "shm_p99_ns": 409600,
+   "socket_runs_rtt_ns": [
+    263832,
+    316485,
+    263587
+   ],
+   "shm_runs_rpc_s": [
+    2709,
+    2664,
+    2750,
+    2686,
+    3184
+   ]
+  }
+ ]
+}

@@ -4,6 +4,10 @@
  *
  * 使用 fork() + socketpair()：子进程为服务端（回声），
  * 父进程为客户端（测量 RTT）。
+ *
+ * 用法：./bench_socket [CLIENT_CPU] [SERVER_CPU] [MSG_SIZE [ROUNDS]]
+ *   缺省跑内置的 13 档包长；指定 MSG_SIZE 时只跑这一档（ROUNDS 缺省 10000），
+ *   便于与 SHM 侧按同一组包长逐档对比。
  */
 
 #include <array>
@@ -115,15 +119,19 @@ constexpr int kWarmup = 1000;  ///< 预热轮次
 
 /**
  * @brief 服务端运行逻辑：接收后原样回写
- * @param fd socket 文件描述符
+ * @param fd           socket 文件描述符
+ * @param single_size  非 0 时只跑这一档包长
+ * @param single_rounds 单档模式的轮次
  */
-void RunServer(int fd)
+void RunServer(int fd, std::size_t single_size, int single_rounds)
 {
-    auto buf = std::make_unique<char[]>(524288);
+    auto buf = std::make_unique<char[]>(single_size > 524288 ? single_size : 524288);
 
-    for (auto& tc : kTests)
+    const std::size_t count = single_size ? 1 : kTests.size();
+    for (std::size_t t = 0; t < count; ++t)
     {
-        const int total = kWarmup + tc.rounds;
+        const TestCase tc = single_size ? TestCase{single_size, single_rounds} : kTests[t];
+        const int total   = kWarmup + tc.rounds;
         for (int i = 0; i < total; ++i)
         {
             ReadAll(fd, buf.get(), tc.msg_size);
@@ -136,19 +144,24 @@ void RunServer(int fd)
 
 /**
  * @brief 客户端运行逻辑：发送消息并等待回声，统计 RTT
- * @param fd socket 文件描述符
+ * @param fd           socket 文件描述符
+ * @param single_size  非 0 时只跑这一档包长
+ * @param single_rounds 单档模式的轮次
  */
-void RunClient(int fd)
+void RunClient(int fd, std::size_t single_size, int single_rounds)
 {
-    auto send_buf = std::make_unique<char[]>(524288);
-    auto recv_buf = std::make_unique<char[]>(524288);
-    std::memset(send_buf.get(), 'A', 524288);
+    const std::size_t buffer_size = single_size > 524288 ? single_size : 524288;
+    auto send_buf                  = std::make_unique<char[]>(buffer_size);
+    auto recv_buf                  = std::make_unique<char[]>(buffer_size);
+    std::memset(send_buf.get(), 'A', buffer_size);
 
     std::printf("=== Unix Socket Echo Benchmark ===\n");
     std::printf("%10s %10s %12s %14s %16s\n", "msg_size", "rounds", "total_us", "avg_rtt_ns", "throughput_MB/s");
 
-    for (auto& tc : kTests)
+    const std::size_t count = single_size ? 1 : kTests.size();
+    for (std::size_t t = 0; t < count; ++t)
     {
+        const TestCase tc = single_size ? TestCase{single_size, single_rounds} : kTests[t];
         // 预热
         for (int i = 0; i < kWarmup; ++i)
         {
@@ -181,9 +194,11 @@ void RunClient(int fd)
 
 int main(int argc, char** argv)
 {
-    // 可选参数：bench_socket [CLIENT_CPU] [SERVER_CPU]，缺省不绑核
-    const int client_cpu = argc > 1 ? std::atoi(argv[1]) : -1;
-    const int server_cpu = argc > 2 ? std::atoi(argv[2]) : -1;
+    // 可选参数：bench_socket [CLIENT_CPU] [SERVER_CPU] [MSG_SIZE [ROUNDS]]，CPU 缺省不绑核
+    const int client_cpu   = argc > 1 ? std::atoi(argv[1]) : -1;
+    const int server_cpu   = argc > 2 ? std::atoi(argv[2]) : -1;
+    const auto single_size = argc > 3 ? std::strtoull(argv[3], nullptr, 10) : 0;
+    const int single_rounds = argc > 4 ? std::atoi(argv[4]) : 10000;
 
     int sv[2];
     if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
@@ -214,7 +229,7 @@ int main(int argc, char** argv)
         {
             PinToCpu(server_cpu);
         }
-        RunServer(sv[1]);
+        RunServer(sv[1], single_size, single_rounds);
     }
     else
     {
@@ -224,7 +239,7 @@ int main(int argc, char** argv)
         {
             PinToCpu(client_cpu);
         }
-        RunClient(sv[0]);
+        RunClient(sv[0], single_size, single_rounds);
         ::waitpid(pid, nullptr, 0);
     }
 

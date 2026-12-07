@@ -1,0 +1,8 @@
+date: 2026-12-07
+kernel: 3.10.0-1160.el7.x86_64
+cpu: Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 64 logical (2 sockets), governor powersave; 多租户共享宿主机
+cpus: SHM 服务端 taskset -c 9、客户端 taskset -c 13（同为 NUMA node 1）；socket 由 bench_socket 13 9 在进程内绑核
+compiler: GCC 11.2.0, Release -O2 -DNDEBUG, -mtune=native（CMake 默认 SHM_IPC_TUNE）
+git: 80af30f1 之后的基准扩展（bench_socket 增加单档包长参数，bench_reactor_echo 增加 PAYLOAD_BYTES）
+socket: bench_socket 13 9 SIZE ROUNDS，fork + socketpair，串行 ping-pong，SO_SNDBUF/SO_RCVBUF 1 MiB；轮数按档位 100000…3000
+shm: bench_reactor_server PATH 1 + bench_reactor_echo PATH 1 1 SECONDS 1 1 SIZE（readiness 接口，busy 轮询，batch=1）
