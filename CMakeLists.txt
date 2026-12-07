@@ -7,6 +7,14 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wall -Wextra -pedantic)
 
+# GCC/Clang 的 generic 调优会把 1 KiB 级常量尺寸 memcpy 展开成 rep movsq，写环时目标行
+# 逐个 RFO，实测 batch 吞吐低约 20%；按构建机器调优后改走向量化/glibc 路径。库的使用者
+# 应在自己的编译单元上为部署目标指定同样的 -mtune。设为空串可关闭，也可填具体架构。
+set(SHM_IPC_TUNE "native" CACHE STRING "-mtune value for x86-64 builds (empty string disables)")
+if(SHM_IPC_TUNE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    add_compile_options(-mtune=${SHM_IPC_TUNE})
+endif()
+
 # 可选 sanitizer 构建：-DSHM_IPC_SANITIZE=address,undefined 或 thread
 set(SHM_IPC_SANITIZE "" CACHE STRING
     "Enable sanitizers (e.g. address,undefined or thread)")

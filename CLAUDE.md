@@ -20,6 +20,8 @@ make -j$(nproc)
 
 不要开启 LTO：实测 `CMAKE_INTERPROCEDURAL_OPTIMIZATION=ON` 会让 batch 吞吐从 3.03M 降到 2.90M RPC/s（−4.3%），而它与拆分无关（header-only+LTO 2.900M ≈ 静态库+LTO 2.895M）。
 
+保留 `-mtune`：CMake 默认 `SHM_IPC_TUNE=native`（x86-64 上的 GCC/Clang，`-DSHM_IPC_TUNE=` 可关闭）。GCC 的 generic 调优会把 1 KiB 级常量尺寸 `memcpy` 内联成 `rep movsq`，写环时目标行逐个 RFO；同一负载下 generic 调优比按微架构调优低约 20%（3.13M vs 3.78M RPC/s，区间不重叠）。`-O3`、PGO 在调优之上都没有可测增益，不要为此加构建步骤。库是头文件模板，使用者需在自己的编译单元上为部署目标指定同样的 `-mtune`。
+
 Produces: `reactor_echo_server`, `reactor_echo_client`, `bench_reactor_server`, `bench_reactor_echo`, `bench_decoded_server`, `bench_shm`, `bench_socket`, `bench_batch`, `bench_codec`, and the `test_*` targets listed below. `./build.sh --test` configures, builds and runs the whole suite.
 
 ## Run Tests
@@ -115,10 +117,10 @@ Linux system headers plus pthread (INTERFACE target links `Threads::Threads`). O
 - busy 轮询与 reader_wait 互斥 — `SetBusyPolling(true)` 后对端不再写通知 eventfd，不能退回 poll 等待；就绪状态只在 `Reactor::Wait` 时刷新，处理完要 `ClearReady()`，否则 busy 循环会反复按同一次事件做系统调用
 - 数据区页对齐 + 镜像映射 — `kRingDataOffset=4096`，`RingChannel` 通过 `MmapRegion::MapMirrored` 把数据区连续映射两圈；跨环尾读写单次 memcpy、`Peek` 永远单段。镜像失败时自动退化为普通映射，两段路径保持可用
 - 按需通知（reader_wait）— RingHeader 增加独立缓存行的 `reader_wait`（192B）；读方读空后经 `RingChannel::PrepareWait(seen_write)`（置标志 → seq_cst 栅栏 → 复查 write_pos）声明睡眠，写方 `NotifyPeer` 内 `Ring::ShouldNotify` 仅在读方等待时写一次 eventfd。初值 `kReaderNotifyAlways`，未调用 PrepareWait 的读方（test_codec 等裸通道使用者）行为不变。`Connection::TryReceiveBatch` 已接入；基线 `seen` 必须在读环**之前**取，否则丢唤醒（test_ringbuf_boundary Test 17/18 回归）
-- Ring capacity must be power of 2 (bitmask for physical offset)
-- Max single message = Capacity/2 (guarantees contiguous free space always available); `ChannelBatchWriter` 分块写入可接近 Capacity，FrameReader 的 -3 上限为 Cap - 8
 - 轮询读方免栅栏 — `SetBusyPolling` 把 `reader_wait` 置为 `kReaderPolling`，`ShouldNotify` 读到该状态直接返回，不执行 seq_cst 栅栏也不写 eventfd：轮询读方永不睡眠，与发布不构成 Dekker 竞争，读到旧值只会多写一次通知。非 busy 路径的写侧栅栏不能删——读方会从 awake 迁移到 waiting，栅栏是防丢唤醒的必要条件
 - 写侧 `read_pos` 快照只在环过半时刷新 — `Connection` 的 `send_batch_` 在握手完成时绑定并随连接移动，`BatchWriter` 的 `Reserve`/`TryWrite`/`FreeBytes` 只在 `w_ - r_ > Capacity/2` 时重读对端 `read_pos`。对端只会推进 `read_pos`，旧快照算出的占用是安全上界；未过半时任何合法写入（≤ Capacity/2）必然放得下，所以判定结果与每次重读完全等价，而正常负载下写侧不再每条消息都吃一次对端刚写过的缓存行的跨核 miss。`FreeBytes` 因此不再是 `const`（它现在会刷新快照）
+- Ring capacity must be power of 2 (bitmask for physical offset)
+- Max single message = Capacity/2 (guarantees contiguous free space always available); `ChannelBatchWriter` 分块写入可接近 Capacity，FrameReader 的 -3 上限为 Cap - 8
 - Pure byte-stream ring buffer — no framing at ringbuf layer; codec layer adds type-tagged frames on top
 - 库代码不再使用异常 — `codec.h::Send` 直接 `StartBatch` + `TryWrite(header)` + `TryWrite(payload)` + `Flush`，任一 TryWrite 失败即 `Cancel()` 返回 -1，不发布半截帧；带回调的 `SendFrame`/`SendFrameBatch` 已删除
 - memfd 创建即封印（F_SEAL_SHRINK|F_SEAL_GROW）— 防恶意对端握手后 ftruncate 缩小文件使接收方读映射越界（SIGBUS）；seal 不影响已建立的可写映射
