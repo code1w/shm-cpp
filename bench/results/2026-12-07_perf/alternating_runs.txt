@@ -1,0 +1,15 @@
+# 同会话交替，每轮 10 s；base = d9934b13（generic 调优），final = 源码改动 + -mtune=native。服务端 taskset -c 9，客户端 taskset -c 13。
+{"batch":"1-64","variant":"base","round":1,"rpc_s":3075140,"p50_ns":7616,"p99_ns":15872,"batch_mean":32.495}
+{"batch":"1-64","variant":"final","round":1,"rpc_s":3787522,"p50_ns":5888,"p99_ns":10112,"batch_mean":32.508}
+{"batch":"1-64","variant":"base","round":2,"rpc_s":2920013,"p50_ns":7936,"p99_ns":16896,"batch_mean":32.490}
+{"batch":"1-64","variant":"final","round":2,"rpc_s":3783005,"p50_ns":5888,"p99_ns":9984,"batch_mean":32.508}
+{"batch":"1-64","variant":"base","round":3,"rpc_s":3036067,"p50_ns":7744,"p99_ns":16128,"batch_mean":32.495}
+{"batch":"1-64","variant":"final","round":3,"rpc_s":3773044,"p50_ns":5888,"p99_ns":9856,"batch_mean":32.507}
+{"batch":"1-64","variant":"base","round":4,"rpc_s":2989397,"p50_ns":7808,"p99_ns":16640,"batch_mean":32.492}
+{"batch":"1-64","variant":"final","round":4,"rpc_s":3769167,"p50_ns":5888,"p99_ns":10112,"batch_mean":32.507}
+{"batch":"1","variant":"base","round":1,"rpc_s":1066910,"p50_ns":712,"p99_ns":1008,"batch_mean":1.000}
+{"batch":"1","variant":"final","round":1,"rpc_s":1116549,"p50_ns":704,"p99_ns":984,"batch_mean":1.000}
+{"batch":"1","variant":"base","round":2,"rpc_s":1051562,"p50_ns":720,"p99_ns":1008,"batch_mean":1.000}
+{"batch":"1","variant":"final","round":2,"rpc_s":1151406,"p50_ns":688,"p99_ns":968,"batch_mean":1.000}
+{"batch":"1","variant":"base","round":3,"rpc_s":1055808,"p50_ns":720,"p99_ns":1000,"batch_mean":1.000}
+{"batch":"1","variant":"final","round":3,"rpc_s":1133642,"p50_ns":696,"p99_ns":1008,"batch_mean":1.000}

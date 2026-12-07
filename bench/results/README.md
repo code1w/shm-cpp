@@ -4,10 +4,11 @@
 
 当前目录：
 
-- `2026-12-04_reactor_vs_socket/` — readiness 接口 vs Unix socket：1024 B 串行 ping-pong 对等对照，另附与删除前异步实现的同会话交替对比。`README.md` 是结论与完整表格。
+- `2026-12-07_perf/` — 热路径提效：轮询读方免栅栏、写侧 `read_pos` 快照过半才刷新、`-mtune` 调优对 1 KiB 常量 memcpy 代码生成的影响。同会话交替对比 `d9934b13`：batch 1–64 +25.4%，batch=1 +7.5%；另列分项计量与未采用项。
 
 历史：
 
+- `2026-12-04_reactor_vs_socket/` — readiness 接口 vs Unix socket 的首次完整测量（1024 B 串行 ping-pong、拆分前后的对比），已被 `2026-12-07_perf/` 覆盖，内容见 git 历史（`0b92b5c3`）。
 - `2026-12-03_shm_vs_socket/` 与 `2026-12-03_shm_batch_sweep/` 由已删除的 `bench_async_*` 测得，不能从当前源码树复现；已于 2026-12-04 移除，内容见 git 历史（`4bf3a4c0` 及之前）。
 - 2026-12-01 的三个旧目录由 `bench_acceptance` 测得，同样已移除（报告与汇总 `66d24b78`）。
 - 2026-11-07 至 2026-11-30 的各轮结果已在 2026-12-01 清理。

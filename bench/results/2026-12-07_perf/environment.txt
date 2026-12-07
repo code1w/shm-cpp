@@ -1,0 +1,8 @@
+date: 2026-12-07
+kernel: 3.10.0-1160.el7.x86_64 (perf 4.18.0-348.7.1.el8_5.x86_64)
+cpu: Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 64 logical (2 sockets), governor powersave
+cpus: server taskset -c 9, client taskset -c 13 (both NUMA node 1; SMT siblings idle)
+compiler: GCC 11.2.0, Release -O2 -DNDEBUG
+baseline: build-base at d9934b13 (generic tuning)
+final: source changes (kReaderPolling fence skip + persistent writer with lazy read_pos snapshot) + -mtune=native (new CMake default SHM_IPC_TUNE)
+workload: bench_reactor_server PATH 1 + bench_reactor_echo PATH 1 BATCH 10 1 (1 KiB EchoMessage, busy polling both sides)

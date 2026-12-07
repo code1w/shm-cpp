@@ -23,11 +23,11 @@ taskset -c 13 build/bench_reactor_echo /tmp/shm-bench.socket 1 64 10 1      # �
 taskset -c 13 build/bench_reactor_echo /tmp/shm-bench.socket 1 1 10 1       # batch=1 串行 ping-pong
 ```
 
-客户端测完自动退出，服务端需 SIGTERM/SIGINT 停止。两端务必绑定到不同的物理核：busy 侧每个进程会持续占用一个逻辑 CPU。冒烟参考（2026-12-04，本机，同会话交替 3 轮中位数）：随机 batch 1–64 约 2.95 M RPC/s，P50 8.0 µs；batch 1 约 1.02 M RPC/s，P50 0.73 µs。
+客户端测完自动退出，服务端需 SIGTERM/SIGINT 停止。两端务必绑定到不同的物理核：busy 侧每个进程会持续占用一个逻辑 CPU。冒烟参考（2026-12-07，本机，同会话交替取中位数，CMake 默认 `-DSHM_IPC_TUNE=native`）：随机 batch 1–64 约 3.78 M RPC/s，P50 5.9 µs；batch 1 约 1.13 M RPC/s，P50 0.70 µs。构建时请保留 `-mtune`：GCC 的 generic 调优会把 1 KiB 级常量尺寸 `memcpy` 展开成 `rep movsq`，同一负载下吞吐低约 20%（见归档）。
 
 ## 归档结果
 
-见 [results/README.md](results/README.md)。当前只保留最近一次：`2026-12-03_shm_vs_socket/`（SHM vs Unix socket：1024 B 串行 ping-pong 各 3 轮、SHM 随机 batch 1–64、socket 全尺寸基线与 CPU 成本）。2026-12-01 用旧接口 `bench_acceptance` 测得的三个目录已按备忘移除，内容见 git 历史。
+见 [results/README.md](results/README.md)。当前只保留最近一次：`2026-12-07_perf/`（热路径提效：同会话交替对比 `d9934b13`，batch 1–64 +25.4%、batch=1 +7.5%，含分项计量与未采用项）。之前的 socket 对照与拆分代价记录见 git 历史（`0b92b5c3`）。
 
 ## 历史数据：裸 ring vs Unix socket
 

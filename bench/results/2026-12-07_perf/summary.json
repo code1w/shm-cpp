@@ -1,0 +1,49 @@
+{
+ "date": "2026-12-07",
+ "message_bytes": 1028,
+ "baseline_commit": "d9934b13",
+ "server_cpu": 9,
+ "client_cpu": 13,
+ "rounds_seconds": 10,
+ "baseline_tuning": "GCC generic",
+ "final_tuning": "-mtune=native (CMake SHM_IPC_TUNE default)",
+ "batch_1-64": {
+  "base_rpc_s": 3012732,
+  "base_min": 2920013,
+  "base_max": 3075140,
+  "final_rpc_s": 3778024,
+  "final_min": 3769167,
+  "final_max": 3787522,
+  "change": 1.254,
+  "base_p50_ns": 7776.0,
+  "final_p50_ns": 5888.0,
+  "base_p99_ns": 16384.0,
+  "final_p99_ns": 10048.0
+ },
+ "batch_1": {
+  "base_rpc_s": 1055808,
+  "base_min": 1051562,
+  "base_max": 1066910,
+  "final_rpc_s": 1133642,
+  "final_min": 1116549,
+  "final_max": 1151406,
+  "change": 1.0737,
+  "base_p50_ns": 720,
+  "final_p50_ns": 696,
+  "base_p99_ns": 1008,
+  "final_p99_ns": 984
+ },
+ "archived_2026-12-04_batch_1-64_rpc_s": 2843901,
+ "final_vs_archived": 1.3285,
+ "source_only_change": {
+  "batch_1-64": 1.046,
+  "batch_1": 1.036,
+  "note": "源码改动单独计量（同会话交替 4 轮 / 3 轮）：batch 1–64 2.991M → 3.129M，batch=1 1.059M → 1.097M"
+ },
+ "rejected": {
+  "server_batched_publish": "batch 1–64 −3.9%（逐条发布流水线更好），已回退",
+  "parse_loop_header_prefetch": "吞吐 +0.8%（噪声内），已回退",
+  "PGO": "在调优之上 −0.8%（噪声内），未采用",
+  "-O3": "在调优之上 +0.6%（噪声内），未采用"
+ }
+}
