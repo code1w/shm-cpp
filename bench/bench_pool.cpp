@@ -13,7 +13,7 @@
  *     Reactor::Wait 上睡眠，由对端发布消息时写通知 eventfd 唤醒，全程不开启
  *     busy 轮询。
  *
- * 只测发送单侧，两种发送路径（mode）：
+ * 只测发送单侧，四种发送路径（mode）：
  *   - 0 拷贝路径：业务线程为每条消息分配一个 Item（内含 payload 缓冲区），
  *     以 unique_ptr<Item> 入队；IO 线程批量出队后用 TrySendMessages 发送
  *     （真实帧头 + 发布 + 通知路径），Item 在消息写进环后析构释放缓冲区。
@@ -25,6 +25,11 @@
  *     mode=1 且 IO 线程数=2 时，业务线程仍只有一个，但会建立 2 条连接，
  *     每个 IO 线程独占一条连接及其 4 MiB 写环；接收端同样每个连接一个 IO 线程。
  *     该模式用于验证“每核一条环”能否绕开单环 TLB 上限、按核扩展写带宽。
+ *   - 2 Socket 逐条写：与 mode=1 共用业务线程、无锁队列和随机包长，数据面改为
+ *     Unix socket；IO 线程把每条消息序列化到暂存缓冲区后调用一次 write()。
+ *   - 3 Socket 批量写：与 mode=2 相同，但整批消息拼进一个暂存缓冲区后调用一次
+ *     write()，用于对比“每条一次系统调用”与“每批一次系统调用”。
+ *     mode=2/3 只支持 1 个 IO 线程和 1 条连接，接收端用 poll + 流式解析校验帧。
  * 接收端是正式但轻量的 sink：IO 线程在自己的 Reactor 上
  * eventfd 驱动地调用 Connection::TryReceiveBatch 收割，校验帧长与序号后丢弃，
  * 不参与计时；payload 不在返回后读取（原因见接收端注释）。
@@ -34,7 +39,7 @@
  *
  * 用法：./bench_pool <写侧业务线程，固定1> <IO线程：1或2，mode=1> <包长> <batch> <秒>
  *                 <写业务基核> <写IO基核> <读IO基核> [核间距，忽略] [写侧业务耗时ns] [socket路径]
- *                 [业务线程CPU%目标，0=全速不限] [mode：0=拷贝 1=零拷贝队列]
+ *                 [业务线程CPU%目标，0=全速不限] [mode：0=拷贝 1=零拷贝队列 2=Socket逐条 3=Socket批量]
  *                 [随机包长范围 min-max，如 256-262144；给出时忽略第 3 个固定包长]
  *   固定 1 个业务线程；mode=1 时 IO 线程可 1 或 2，每个 IO 线程独占一条连接
  *   和一条 4 MiB 写环。包长是 payload 字节数，
@@ -51,6 +56,7 @@
 #include <shm_ipc/reactor.h>
 
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -64,6 +70,7 @@
 
 #include <sched.h>
 #include <csignal>
+#include <poll.h>
 #include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
@@ -437,6 +444,134 @@ int RunReceiver(const char* path, int ctrl_fd, int cons_io_cpu, uint32_t payload
     return 0;
 }
 
+// ---------------------------------------------------------------------------
+// 接收进程（Socket 数据面）：监听 → accept → poll 数据/控制 fd → 流式解析帧
+// ---------------------------------------------------------------------------
+
+int RunSocketReceiver(const char* path, int ctrl_fd, int cons_io_cpu, uint32_t payload_min, uint32_t payload_max)
+{
+    ::alarm(30);  // 等待连接的兜底
+    ::unlink(path);
+    shm::UniqueFd listen_fd;
+    auto ec = shm::ListenUnixSocket(path, &listen_fd, 16);
+    if (ec != ErrorCode::kOk)
+    {
+        std::fprintf(stderr, "receiver listen %s: %s\n", path, shm::ErrorCodeName(ec));
+        return 1;
+    }
+    const char listening = 1;
+    if (!WriteFull(ctrl_fd, &listening, 1))
+        return 1;
+
+    int data_fd = -1;
+    for (;;)
+    {
+        data_fd = ::accept(listen_fd.Get(), nullptr, nullptr);
+        if (data_fd >= 0)
+            break;
+        if (errno == EINTR)
+            continue;
+        std::perror("receiver accept");
+        return 1;
+    }
+    int buffer_size = 4 << 20;  // 与 SHM 的 4 MiB 环对齐
+    (void)::setsockopt(data_fd, SOL_SOCKET, SO_RCVBUF, &buffer_size, sizeof(buffer_size));
+    ::alarm(0);
+    PinToCpu(cons_io_cpu);
+    const char ready = 2;
+    if (!WriteFull(ctrl_fd, &ready, 1))
+        return 1;
+
+    std::vector<char> buf(4u << 20);
+    std::size_t fill             = 0;
+    uint64_t count               = 0;
+    uint64_t received_counted    = 0;
+    uint64_t errors              = 0;
+    uint32_t expected            = 0;
+    bool counting                = false;
+    const uint64_t cpu0          = acceptance_bench::ThreadCpuTimeNs();
+    const uint64_t wall0         = NowNs();
+    for (;;)
+    {
+        std::size_t head = 0;
+        while (fill - head >= sizeof(shm::MsgHeader))
+        {
+            shm::MsgHeader header{};
+            std::memcpy(&header, buf.data() + head, sizeof(header));
+            if (header.len < payload_min || header.len > payload_max)
+            {
+                ++errors;
+                head = fill;
+                break;
+            }
+            if (fill - head < sizeof(header) + header.len)
+                break;
+            if (header.seq != expected)
+                ++errors;
+            ++expected;
+            ++count;
+            if (counting)
+                ++received_counted;
+            head += sizeof(header) + header.len;
+        }
+        if (head)
+        {
+            std::memmove(buf.data(), buf.data() + head, fill - head);
+            fill -= head;
+        }
+        if (buf.size() - fill < sizeof(shm::MsgHeader) + payload_max)
+            buf.resize(buf.size() + sizeof(shm::MsgHeader) + payload_max);
+
+        struct pollfd fds[2] = {{data_fd, POLLIN, 0}, {ctrl_fd, POLLIN, 0}};
+        const int ready_n = ::poll(fds, 2, -1);
+        if (ready_n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            ++errors;
+            break;
+        }
+        if (fds[1].revents & (POLLIN | POLLHUP))
+        {
+            char cmd = 0;
+            if (!ReadFull(ctrl_fd, &cmd, 1))
+                break;
+            if (cmd == 2)
+            {
+                counting = true;
+                continue;
+            }
+            break;  // cmd=1：结束并上报
+        }
+        if (fds[0].revents & (POLLIN | POLLHUP | POLLERR))
+        {
+            const auto n = ::read(data_fd, buf.data() + fill, buf.size() - fill);
+            if (n < 0)
+            {
+                if (errno == EINTR)
+                    continue;
+                ++errors;
+                break;
+            }
+            if (n == 0)
+                break;
+            fill += static_cast<std::size_t>(n);
+        }
+    }
+    const double wall = static_cast<double>(NowNs() - wall0) / 1e9;
+    Report report{};
+    report.received         = count;
+    report.received_counted = received_counted;
+    report.wakeups          = 0;
+    report.errors           = static_cast<uint32_t>(errors);
+    report.io_cpu_pct = wall > 0.0 ? static_cast<double>(acceptance_bench::ThreadCpuTimeNs() - cpu0) / 1e9 / wall * 100.0
+                                   : 0.0;
+    report.io_cpu_pct2 = 0.0;
+    (void)WriteFull(ctrl_fd, &report, sizeof(report));
+    ::close(data_fd);
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -479,10 +614,11 @@ int main(int argc, char** argv)
                                    static_cast<std::size_t>(random_max) <= max_payload)
                                 : (payload >= 1 && payload <= max_payload);
     if (prod_biz != 1 || io_threads < 1 || io_threads > 2 || batch < 1 || batch > 4096 || seconds <= 0.0 ||
-        !payload_ok || biz_cpu_target < 0.0 || biz_cpu_target > 100.0 || mode < 0 || mode > 1 ||
-        (mode == 0 && io_threads != 1))
+        !payload_ok || biz_cpu_target < 0.0 || biz_cpu_target > 100.0 || mode < 0 || mode > 3 ||
+        ((mode == 0 || mode >= 2) && io_threads != 1))
     {
-        std::fprintf(stderr, "参数非法：业务线程必须为 1；零拷贝队列模式支持 1 或 2 个 IO 线程；"
+        std::fprintf(stderr, "参数非法：业务线程必须为 1；零拷贝队列模式支持 1 或 2 个 IO 线程，"
+                            "拷贝与 Socket 模式只支持 1 个；"
                             "需要 1 <= batch <= 4096，payload <= %zu（另加 8 字节帧头），"
                             "随机包长需满足 1 <= min <= max <= %zu\n",
                      max_payload, max_payload);
@@ -506,9 +642,11 @@ int main(int argc, char** argv)
     if (pid == 0)
     {
         ::close(ctrl[0]);
-        std::_Exit(RunReceiver(path, ctrl[1], cons_io_cpu,
-                               random_payload ? random_min : static_cast<uint32_t>(payload),
-                               random_payload ? random_max : static_cast<uint32_t>(payload), io_threads));
+        const uint32_t pmin = random_payload ? random_min : static_cast<uint32_t>(payload);
+        const uint32_t pmax = random_payload ? random_max : static_cast<uint32_t>(payload);
+        if (mode >= 2)
+            std::_Exit(RunSocketReceiver(path, ctrl[1], cons_io_cpu, pmin, pmax));
+        std::_Exit(RunReceiver(path, ctrl[1], cons_io_cpu, pmin, pmax, io_threads));
     }
     ::close(ctrl[1]);
     const auto abort_child = [&]() {
@@ -529,22 +667,39 @@ int main(int argc, char** argv)
     // ---- 发送端握手：每个 IO 线程一条连接，Reactor 驱动 Progress 完成交换 ----
     std::array<shm::Reactor, 2> reactors;
     std::array<Connection, 2> peers;
-    for (int i = 0; i < io_threads; ++i)
+    shm::UniqueFd socket_fd;
+    if (mode >= 2)
     {
-        const auto connect_ec = peers[i].Connect(shm::Endpoint(path));
+        const auto connect_ec = shm::ConnectUnixSocket(path, &socket_fd);
         if (connect_ec != ErrorCode::kOk)
         {
-            std::fprintf(stderr, "connect %s: %s\n", path, shm::ErrorCodeName(connect_ec));
+            std::fprintf(stderr, "socket connect %s: %s\n", path, shm::ErrorCodeName(connect_ec));
             abort_child();
             return 1;
         }
-        peers[i].Attach(reactors[i]);
-        if (!PumpHandshake(peers[i], reactors[i], "sender"))
+        int buffer_size = 4 << 20;  // 与 SHM 的 4 MiB 环对齐
+        (void)::setsockopt(socket_fd.Get(), SOL_SOCKET, SO_SNDBUF, &buffer_size, sizeof(buffer_size));
+        (void)::setsockopt(socket_fd.Get(), SOL_SOCKET, SO_RCVBUF, &buffer_size, sizeof(buffer_size));
+    }
+    else
+    {
+        for (int i = 0; i < io_threads; ++i)
         {
-            abort_child();
-            return 1;
+            const auto connect_ec = peers[i].Connect(shm::Endpoint(path));
+            if (connect_ec != ErrorCode::kOk)
+            {
+                std::fprintf(stderr, "connect %s: %s\n", path, shm::ErrorCodeName(connect_ec));
+                abort_child();
+                return 1;
+            }
+            peers[i].Attach(reactors[i]);
+            if (!PumpHandshake(peers[i], reactors[i], "sender"))
+            {
+                abort_child();
+                return 1;
+            }
+            peers[i].Detach();  // 之后由 IO 线程独占连接，只发送，不再经过 Reactor
         }
-        peers[i].Detach();  // 之后由 IO 线程独占连接，只发送，不再经过 Reactor
     }
     if (!ReadFull(ctrl[0], &byte, 1) || byte != 2)
     {
@@ -823,6 +978,112 @@ int main(int argc, char** argv)
         }
     }
 
+    // ---- Socket 数据面：出队 → 序列化到暂存缓冲区 → write() ----
+    //      mode=2 每条消息一次 write；mode=3 整批拼好后一次 write。
+    if (mode == 2 || mode == 3)
+    {
+        io_thread_vec.emplace_back([&]() {
+            PinToCpu(prod_io_cpu);
+            const int fd = socket_fd.Get();
+            moodycamel::ConsumerToken token(queue);
+            std::vector<std::unique_ptr<Item>> pending;
+            pending.reserve(static_cast<std::size_t>(batch));
+            const std::size_t max_frame = sizeof(shm::MsgHeader) + (random_payload ? random_max : msg_len);
+            std::vector<char> frame(max_frame);
+            std::vector<char> batch_buf;
+            if (mode == 3)
+                batch_buf.reserve(std::min<std::size_t>(max_frame * static_cast<std::size_t>(batch), 64u << 20));
+            uint64_t count         = 0;
+            uint64_t bytes_counted = 0;
+            bool based              = false;
+            uint64_t cpu0           = 0;
+            uint64_t wall0          = 0;
+            for (;;)
+            {
+                if (!based && measuring.load(std::memory_order_relaxed))
+                {
+                    based = true;
+                    cpu0  = acceptance_bench::ThreadCpuTimeNs();
+                    wall0 = NowNs();
+                }
+                while (pending.size() < static_cast<std::size_t>(batch))
+                {
+                    std::unique_ptr<Item> item;
+                    if (!queue.try_dequeue(token, item))
+                        break;
+                    pending.push_back(std::move(item));
+                }
+                if (pending.empty())
+                {
+                    if (stop.load(std::memory_order_relaxed))
+                        break;
+                    continue;
+                }
+
+                std::size_t done    = 0;
+                uint64_t done_bytes = 0;
+                bool ok             = true;
+                if (mode == 2)
+                {
+                    for (; done < pending.size(); ++done)
+                    {
+                        const Item& item = *pending[done];
+                        const shm::MsgHeader header{item.len, static_cast<uint32_t>(item.seq)};
+                        std::memcpy(frame.data(), &header, sizeof(header));
+                        item.SerializeTo(frame.data() + sizeof(header));
+                        if (!WriteFull(fd, frame.data(), sizeof(header) + item.len))
+                        {
+                            ok = false;
+                            break;
+                        }
+                        done_bytes += item.len;
+                    }
+                }
+                else
+                {
+                    batch_buf.clear();
+                    for (const auto& item : pending)
+                    {
+                        const std::size_t offset = batch_buf.size();
+                        batch_buf.resize(offset + sizeof(shm::MsgHeader) + item->len);
+                        const shm::MsgHeader header{item->len, static_cast<uint32_t>(item->seq)};
+                        std::memcpy(batch_buf.data() + offset, &header, sizeof(header));
+                        item->SerializeTo(batch_buf.data() + offset + sizeof(header));
+                    }
+                    if (!WriteFull(fd, batch_buf.data(), batch_buf.size()))
+                        ok = false;
+                    else
+                    {
+                        done = pending.size();
+                        for (const auto& item : pending)
+                            done_bytes += item->len;
+                    }
+                }
+                if (!ok)
+                {
+                    protocol_errors.fetch_add(1, std::memory_order_relaxed);
+                    stop.store(1, std::memory_order_relaxed);
+                }
+                pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(done));
+                inflight.fetch_sub(done, std::memory_order_release);
+                if (measuring.load(std::memory_order_relaxed))
+                {
+                    count += done;
+                    bytes_counted += done_bytes;
+                }
+                io_total_count[0] = count;
+                io_total_bytes[0] = bytes_counted;
+                if (stop.load(std::memory_order_relaxed))
+                    break;
+            }
+            const double wall = based ? static_cast<double>(NowNs() - wall0) / 1e9 : 0.0;
+            io_cpu[0] =
+                wall > 0.0 ? static_cast<double>(acceptance_bench::ThreadCpuTimeNs() - cpu0) / 1e9 / wall * 100.0 : 0.0;
+            io_total_count[0] = count;
+            io_total_bytes[0] = bytes_counted;
+        });
+    }
+
     // 先让管线填满、业务线程的 CPU 调速收敛，再开始计时；计时窗口内发送的消息才计入吞吐
     if (biz_cpu_target > 0.0)
     {
@@ -880,10 +1141,18 @@ int main(int argc, char** argv)
     else
         std::snprintf(payload_desc, sizeof(payload_desc), "%zu", payload);
 
-    std::printf("模式=%s 写侧业务=%d IO=%d payload=%s batch=%d work=%lluns ring=%zuKiB 连接=%d  %.3fs\n",
-                mode == 0 ? "拷贝路径" : "零拷贝队列", 1, io_threads, payload_desc, batch,
-                static_cast<unsigned long long>(prod_work_ns), shm::DefaultRingChannel::Ring::kCapacity / 1024,
-                io_threads, secs);
+    const char* mode_name = mode == 0   ? "拷贝路径"
+                            : mode == 1 ? "零拷贝队列"
+                            : mode == 2 ? "Socket 逐条写"
+                                        : "Socket 批量写";
+    char ring_desc[32];
+    if (mode >= 2)
+        std::snprintf(ring_desc, sizeof(ring_desc), "-");
+    else
+        std::snprintf(ring_desc, sizeof(ring_desc), "%zuKiB", shm::DefaultRingChannel::Ring::kCapacity / 1024);
+    std::printf("模式=%s 写侧业务=%d IO=%d payload=%s batch=%d work=%lluns ring=%s 连接=%d  %.3fs\n",
+                mode_name, 1, io_threads, payload_desc, batch, static_cast<unsigned long long>(prod_work_ns),
+                ring_desc, io_threads, secs);
     std::printf("  生产 %llu 条，计时窗口内发送 %llu 条，接收端累计接收 %llu 条，链路错误 %llu\n",
                 static_cast<unsigned long long>(biz_total_count), static_cast<unsigned long long>(io_total),
                 static_cast<unsigned long long>(report.received), static_cast<unsigned long long>(link_errors));
@@ -893,14 +1162,19 @@ int main(int argc, char** argv)
     std::printf("  计时窗口内流量 %.2f GB（%llu 条，平均包长 %.0f B）\n",
                 static_cast<double>(io_total_bytes_all) / 1e9,
                 static_cast<unsigned long long>(io_total), avg_payload);
-    std::printf("  发送端唤醒对端 %llu 次（eventfd 写，%.0f 次/s）；接收端 Wait 唤醒 %llu 次"
-                "（计时窗口内收 %llu 条，平均每次 %.1f 条）\n",
-                static_cast<unsigned long long>(notify_writes),
-                static_cast<double>(notify_writes) / secs,
-                static_cast<unsigned long long>(report.wakeups),
-                static_cast<unsigned long long>(report.received_counted),
-                report.wakeups ? static_cast<double>(report.received_counted) / static_cast<double>(report.wakeups)
-                               : 0.0);
+    if (mode >= 2)
+        std::printf("  发送端 write 系统调用 %llu 次（%.0f 次/s）；接收端 poll 唤醒不计\n",
+                    static_cast<unsigned long long>(notify_writes),
+                    static_cast<double>(notify_writes) / secs);
+    else
+        std::printf("  发送端唤醒对端 %llu 次（eventfd 写，%.0f 次/s）；接收端 Wait 唤醒 %llu 次"
+                    "（计时窗口内收 %llu 条，平均每次 %.1f 条）\n",
+                    static_cast<unsigned long long>(notify_writes),
+                    static_cast<double>(notify_writes) / secs,
+                    static_cast<unsigned long long>(report.wakeups),
+                    static_cast<unsigned long long>(report.received_counted),
+                    report.wakeups ? static_cast<double>(report.received_counted) / static_cast<double>(report.wakeups)
+                                   : 0.0);
     if (biz_cpu_target > 0.0)
         std::printf("  业务线程 CPU 目标 %.0f%%\n", biz_cpu_target);
     std::printf("  写侧业务线程 CPU %.1f%%；写侧 IO 线程 CPU %.1f%% / %.1f%%；读侧 IO 线程 CPU %.1f%% / %.1f%%\n",

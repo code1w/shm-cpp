@@ -1,0 +1,10 @@
+date: 2026-12-11
+commit: aa063dc4 (bench_pool working tree adds socket modes 2/3)
+kernel: 3.10.0-1160.el7.x86_64
+cpu: Intel Xeon Gold 6226R @ 2.90GHz, 2 sockets x 16 cores, 64 hardware threads
+cache: L1d 32 KiB, L2 1 MiB, L3 22 MiB per socket
+compiler: gcc 11.2.0, CMAKE_BUILD_TYPE=Release
+topology: 1 business thread + 1 IO thread, pinned to CPUs 10/14; receiver pinned to CPU 26
+transport: SHM zero-copy queue (mode=1, 4 MiB ring, eventfd) vs Unix SOCK_STREAM (modes 2/3, 4 MiB SO_SNDBUF/SO_RCVBUF requested)
+payload: uniform random 256 B - 1 MiB, fixed seed 0x9E3779B97F4A7C15
+duration: 5 s per run; random comparison uses 3 rounds (median)

@@ -4,6 +4,7 @@
 
 当前目录：
 
+- `2026-12-11_shm_vs_socket_random/` — SHM 零拷贝队列 vs Unix Socket 的随机包长（256 B–1 MiB）对比：同一业务线程/队列/IO 线程，仅替换数据面；另含 256 B–1 MiB 固定包长扫描与 Socket 逐条/批量两种写法。
 - `2026-12-11_bench_pool_full_sweep/` — `bench_pool` 零拷贝队列的完整扫描：256 B–256 KiB 固定包长、随机包长、10 KiB batch 对比、双 IO 线程与拷贝路径基线；所有轮次链路错误 0。
 - `2026-12-11_bench_pool_random_payload/` — `bench_pool` 零拷贝队列（1 业务 + 1 IO，4 MiB 环，batch=64，eventfd 通知）的随机包长测试：payload 在 256 B–256 KiB 间均匀随机，吞吐与流量按实际字节数统计，并与固定包长结果对照。
 - `2026-12-11_bench_pool_defer_flush/` — 零拷贝发布从每帧一次推迟到每批一次（`CommitSendDeferred()` + 整批一次 `NotifyPeer()`）：10 KiB 吞吐持平，读侧 CPU 与 `write_pos` release store 次数明显下降；256 KiB 与随机包长无变化。
