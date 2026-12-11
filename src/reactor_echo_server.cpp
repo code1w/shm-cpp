@@ -127,7 +127,7 @@ int main(int argc, char** argv)
                 if (reserved == shm::ErrorCode::kOk)
                 {
                     std::memcpy(frame.data, views[echoed].bytes.data, views[echoed].bytes.size);
-                    if (peer.CommitSend(false) != shm::ErrorCode::kOk)
+                    if (peer.CommitSendDeferred() != shm::ErrorCode::kOk)
                         break;
                     continue;
                 }
@@ -136,7 +136,7 @@ int main(int argc, char** argv)
                     continue;
                 break;
             }
-            // 整批只唤醒一次：逐帧 CommitSend(false) 只发布写位置。
+            // 整批只发布并唤醒一次：逐帧 CommitSendDeferred() 只推进写位置。
             if (echoed > 0 && peer.NotifyPeer() != shm::ErrorCode::kOk)
                 peer.Close();
             if (echoed != count)

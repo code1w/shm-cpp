@@ -20,7 +20,7 @@
  *     ConcurrentQueue 本身无界，用全局在途消息数上限做背压。
  *   - 1 零拷贝队列：业务线程只创建携带逻辑字段的 Item（不填充 payload）并入队；
  *     IO 线程批量出队后逐条 ReserveSend，调用 Item::SerializeTo 直接把消息写进
- *     环内预留空间，再 CommitSend(false)，整批写完后 NotifyPeer() 统一唤醒一次。
+ *     环内预留空间，再 CommitSendDeferred()，整批写完后 NotifyPeer() 统一唤醒一次。
  *     业务线程不写环，环操作、序列化与通知全部由 IO 线程承担。
  *     mode=1 且 IO 线程数=2 时，业务线程仍只有一个，但会建立 2 条连接，
  *     每个 IO 线程独占一条连接及其 4 MiB 写环；接收端同样每个连接一个 IO 线程。
@@ -35,9 +35,12 @@
  * 用法：./bench_pool <写侧业务线程，固定1> <IO线程：1或2，mode=1> <包长> <batch> <秒>
  *                 <写业务基核> <写IO基核> <读IO基核> [核间距，忽略] [写侧业务耗时ns] [socket路径]
  *                 [业务线程CPU%目标，0=全速不限] [mode：0=拷贝 1=零拷贝队列]
+ *                 [随机包长范围 min-max，如 256-262144；给出时忽略第 3 个固定包长]
  *   固定 1 个业务线程；mode=1 时 IO 线程可 1 或 2，每个 IO 线程独占一条连接
  *   和一条 4 MiB 写环。包长是 payload 字节数，
  *   Connection 会另加 8 字节帧头；包长因此不能超过环的单次写入上限减 8。
+ *   给定随机包长范围时，业务线程在范围内均匀随机生成每条消息的包长（固定种子，
+ *   可复现），吞吐与流量按实际发送的字节数统计，而不是按条数乘固定包长估算。
  *   计时前有 200ms 预热；输出中的“接收端累计接收”包含预热与收尾阶段。
  *   计时窗口内同时统计发送端写通知 eventfd 的次数（/proc/self/io 的 syscw
  *   增量，窗口内发送端只有这一种 write 系统调用）与接收端被唤醒的次数。
@@ -85,6 +88,7 @@ struct PayloadHeader
 };
 constexpr uint64_t kMagic         = 0x73686d706f6f6c31ULL;  // "shmpool1"
 constexpr std::size_t kHeaderSize = sizeof(PayloadHeader);
+constexpr uint64_t kRandomPayloadSeed = 0x9E3779B97F4A7C15ULL;  // 随机包长的固定种子
 
 void FillPayload(char* dst, uint64_t seq, uint32_t len);
 
@@ -246,11 +250,21 @@ void FillPayload(char* dst, uint64_t seq, uint32_t len)
     }
 }
 
+/// @brief 在 [lo, hi] 内生成均匀分布的包长（Lemire 乘法法，避免除法）
+uint32_t NextPayload(uint64_t& state, uint32_t lo, uint32_t hi) noexcept
+{
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+    const uint64_t product = static_cast<uint64_t>(static_cast<uint32_t>(state >> 32)) * (hi - lo + 1);
+    return lo + static_cast<uint32_t>(product >> 32);
+}
+
 // ---------------------------------------------------------------------------
 // 接收进程：Acceptor 监听 → 握手 → 每个 IO 线程一个 Reactor，eventfd 模式收割
 // ---------------------------------------------------------------------------
 
-int RunReceiver(const char* path, int ctrl_fd, int cons_io_cpu, uint32_t payload, int nconn)
+int RunReceiver(const char* path, int ctrl_fd, int cons_io_cpu, uint32_t payload_min, uint32_t payload_max, int nconn)
 {
     ::alarm(30);  // 等待连接与握手的兜底，避免父进程异常退出后留下孤儿进程
     ::unlink(path);
@@ -336,7 +350,8 @@ int RunReceiver(const char* path, int ctrl_fd, int cons_io_cpu, uint32_t payload
                     // 下一次 TryReceive 之前，payload 可能已被下一条消息覆盖。
                     for (std::size_t j = 0; j < n; ++j)
                     {
-                        if (views[j].bytes.size != payload || views[j].sequence != expected)
+                        if (views[j].bytes.size < payload_min || views[j].bytes.size > payload_max ||
+                            views[j].sequence != expected)
                             errors.fetch_add(1, std::memory_order_relaxed);
                         ++expected;
                     }
@@ -437,19 +452,40 @@ int main(int argc, char** argv)
     const uint64_t prod_work_ns = argc > 10 ? std::strtoull(argv[10], nullptr, 10) : 0;
     const double biz_cpu_target = argc > 12 ? std::atof(argv[12]) : 0.0;
     const int mode = argc > 13 ? std::atoi(argv[13]) : 0;  // 0=拷贝路径，1=零拷贝队列
+    // 可选第 15 个参数：随机包长范围 "min-max"（如 256-262144）。给出时业务线程在
+    // 范围内均匀随机生成每条消息的包长，第 3 个固定包长参数被忽略，接收端按范围校验。
+    const char* payload_range = argc > 14 ? argv[14] : nullptr;
+    uint32_t random_min      = 0;
+    uint32_t random_max      = 0;
+    bool random_payload      = false;
+    if (payload_range != nullptr && payload_range[0] != '\0')
+    {
+        if (std::sscanf(payload_range, "%u-%u", &random_min, &random_max) != 2)
+        {
+            std::fprintf(stderr, "随机包长范围格式非法：%s（应为 min-max，如 256-262144）\n", payload_range);
+            return 1;
+        }
+        random_payload = true;
+    }
     // 本基准固定为 1 个业务线程 + 1 个 IO 线程 + 1 条连接
 
     char default_path[108];
     std::snprintf(default_path, sizeof(default_path), "/tmp/shm-bench-pool-%d.socket", static_cast<int>(::getpid()));
     const char* path = argc > 11 ? argv[11] : default_path;
 
+    const std::size_t max_payload = shm::DefaultRingChannel::kMaxWriteSize - sizeof(shm::MsgHeader);
+    const bool payload_ok = random_payload
+                                ? (random_min >= 1 && random_max >= random_min &&
+                                   static_cast<std::size_t>(random_max) <= max_payload)
+                                : (payload >= 1 && payload <= max_payload);
     if (prod_biz != 1 || io_threads < 1 || io_threads > 2 || batch < 1 || batch > 4096 || seconds <= 0.0 ||
-        payload == 0 || payload > shm::DefaultRingChannel::kMaxWriteSize - sizeof(shm::MsgHeader) ||
-        biz_cpu_target < 0.0 || biz_cpu_target > 100.0 || mode < 0 || mode > 1 || (mode == 0 && io_threads != 1))
+        !payload_ok || biz_cpu_target < 0.0 || biz_cpu_target > 100.0 || mode < 0 || mode > 1 ||
+        (mode == 0 && io_threads != 1))
     {
         std::fprintf(stderr, "参数非法：业务线程必须为 1；零拷贝队列模式支持 1 或 2 个 IO 线程；"
-                            "需要 1 <= batch <= 4096，payload <= %zu（另加 8 字节帧头）\n",
-                     shm::DefaultRingChannel::kMaxWriteSize - sizeof(shm::MsgHeader));
+                            "需要 1 <= batch <= 4096，payload <= %zu（另加 8 字节帧头），"
+                            "随机包长需满足 1 <= min <= max <= %zu\n",
+                     max_payload, max_payload);
         return 1;
     }
     ::signal(SIGPIPE, SIG_IGN);
@@ -470,7 +506,9 @@ int main(int argc, char** argv)
     if (pid == 0)
     {
         ::close(ctrl[0]);
-        std::_Exit(RunReceiver(path, ctrl[1], cons_io_cpu, static_cast<uint32_t>(payload), io_threads));
+        std::_Exit(RunReceiver(path, ctrl[1], cons_io_cpu,
+                               random_payload ? random_min : static_cast<uint32_t>(payload),
+                               random_payload ? random_max : static_cast<uint32_t>(payload), io_threads));
     }
     ::close(ctrl[1]);
     const auto abort_child = [&]() {
@@ -518,8 +556,10 @@ int main(int argc, char** argv)
     // ---- 发送端资源：每条消息由业务线程分配 Item（内含 payload 缓冲区），
     //      以 unique_ptr 入队；IO 线程发送完成后 Item 析构即释放缓冲区 ----
     const auto msg_len = static_cast<uint32_t>(payload);
-    // ConcurrentQueue 本身无界，用全局在途上限防止业务线程远快于 IO 线程时吃光内存
-    const std::size_t max_inflight = std::max<std::size_t>(16, (256u << 20) / payload);
+    // ConcurrentQueue 本身无界，用全局在途上限防止业务线程远快于 IO 线程时吃光内存。
+    // 随机包长时按最大包长估算占用，保证最坏情况下在途内存仍不超过 256 MiB。
+    const std::size_t inflight_payload = random_payload ? static_cast<std::size_t>(random_max) : payload;
+    const std::size_t max_inflight     = std::max<std::size_t>(16, (256u << 20) / inflight_payload);
     std::atomic<std::size_t> inflight{0};
 
     moodycamel::ConcurrentQueue<std::unique_ptr<Item>> queue(4096, 1, 0);
@@ -529,6 +569,7 @@ int main(int argc, char** argv)
     uint64_t biz_total_count = 0;
     double biz_cpu            = 0.0;
     std::array<uint64_t, 2> io_total_count{};
+    std::array<uint64_t, 2> io_total_bytes{};  ///< 计时窗口内实际发送的 payload 字节数
     std::array<double, 2> io_cpu{};
     std::vector<std::thread> io_thread_vec;
 
@@ -543,6 +584,7 @@ int main(int argc, char** argv)
             std::vector<shm::ConstBuffer> buffers;
             buffers.reserve(static_cast<std::size_t>(batch));
             uint64_t count = 0;
+            uint64_t bytes_counted = 0;
             bool based     = false;
             uint64_t cpu0  = 0;
             uint64_t wall0 = 0;
@@ -579,17 +621,25 @@ int main(int argc, char** argv)
                     break;
                 }
                 // 已提交的消息已拷进环里，销毁 Item 释放 payload 缓冲区
+                uint64_t committed_bytes = 0;
+                for (std::size_t k = 0; k < committed; ++k)
+                    committed_bytes += pending[k]->len;
                 pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(committed));
                 inflight.fetch_sub(committed, std::memory_order_release);
                 if (measuring.load(std::memory_order_relaxed))
+                {
                     count += committed;
+                    bytes_counted += committed_bytes;
+                }
                 io_total_count[0] = count;
+                io_total_bytes[0] = bytes_counted;
                 // kWouldBlock：环满，保留未提交部分下一轮重试
             }
             const double wall = based ? static_cast<double>(NowNs() - wall0) / 1e9 : 0.0;
             io_cpu[0] =
                 wall > 0.0 ? static_cast<double>(acceptance_bench::ThreadCpuTimeNs() - cpu0) / 1e9 / wall * 100.0 : 0.0;
             io_total_count[0] = count;
+            io_total_bytes[0] = bytes_counted;
         });
     }
 
@@ -598,6 +648,7 @@ int main(int argc, char** argv)
         PinToCpu(prod_biz_cpu);
         moodycamel::ProducerToken token(queue);
         uint64_t seq = 0;
+        uint64_t rng = kRandomPayloadSeed;  // 固定种子：随机包长可复现
         // 可选的 CPU 闭环调速器：把本业务线程的 CPU 利用率压到目标值（0 = 全速）
         acceptance_bench::CpuGovernor governor(biz_cpu_target > 0.0 ? biz_cpu_target / 100.0 - 0.02 : 0.0,
                                                biz_cpu_target > 0.0 ? biz_cpu_target / 100.0 + 0.02 : 0.0, true);
@@ -623,6 +674,7 @@ int main(int argc, char** argv)
             }
             if (stop.load(std::memory_order_relaxed))
                 break;
+            const uint32_t len = random_payload ? NextPayload(rng, random_min, random_max) : msg_len;
             // 零拷贝路径只创建逻辑 Item，payload 由 IO 线程 SerializeTo 直接写进环；
             // 拷贝路径才在这里分配并填充 payload 缓冲区。
             auto item = std::unique_ptr<Item>(new (std::nothrow) Item{});
@@ -634,17 +686,17 @@ int main(int argc, char** argv)
             }
             if (mode == 0)
             {
-                item->data.reset(new (std::nothrow) char[msg_len]);
+                item->data.reset(new (std::nothrow) char[len]);
                 if (!item->data)
                 {
                     protocol_errors.fetch_add(1, std::memory_order_relaxed);
                     stop.store(1, std::memory_order_relaxed);
                     break;
                 }
-                FillPayload(item->data.get(), seq, msg_len);
+                FillPayload(item->data.get(), seq, len);
             }
             item->seq = seq;
-            item->len = msg_len;
+            item->len = len;
             Burn(prod_work_ns);  // 生产一条消息的业务开销
             inflight.fetch_add(1, std::memory_order_acq_rel);
             if (!queue.enqueue(token, std::move(item)))
@@ -686,6 +738,7 @@ int main(int argc, char** argv)
                 std::vector<std::unique_ptr<Item>> pending;
                 pending.reserve(static_cast<std::size_t>(batch));
                 uint64_t count = 0;
+                uint64_t bytes_counted = 0;
                 bool based     = false;
                 uint64_t cpu0  = 0;
                 uint64_t wall0 = 0;
@@ -727,7 +780,7 @@ int main(int argc, char** argv)
                         }
                         // 零拷贝序列化：Item 直接把 payload 写进环内预留空间，不再经过中间缓冲区
                         item.SerializeTo(static_cast<char*>(buffer.data));
-                        ec = peers[i].CommitSend(false);  // 只发布，不逐条通知；整批写完再统一唤醒
+                        ec = peers[i].CommitSendDeferred();  // 只提交，不逐条发布；整批写完再统一唤醒
                         if (ec != ErrorCode::kOk)
                         {
                             protocol_errors.fetch_add(1, std::memory_order_relaxed);
@@ -744,11 +797,18 @@ int main(int argc, char** argv)
                             protocol_errors.fetch_add(1, std::memory_order_relaxed);
                             stop.store(1, std::memory_order_relaxed);
                         }
+                        uint64_t done_bytes = 0;
+                        for (std::size_t k = 0; k < done; ++k)
+                            done_bytes += pending[k]->len;
                         pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(done));
                         inflight.fetch_sub(done, std::memory_order_release);
                         if (measuring.load(std::memory_order_relaxed))
+                        {
                             count += done;
+                            bytes_counted += done_bytes;
+                        }
                         io_total_count[i] = count;
+                        io_total_bytes[i] = bytes_counted;
                     }
                     if (stop.load(std::memory_order_relaxed))
                         break;
@@ -758,6 +818,7 @@ int main(int argc, char** argv)
                 io_cpu[i] =
                     wall > 0.0 ? static_cast<double>(acceptance_bench::ThreadCpuTimeNs() - cpu0) / 1e9 / wall * 100.0 : 0.0;
                 io_total_count[i] = count;
+                io_total_bytes[i] = bytes_counted;
             });
         }
     }
@@ -810,20 +871,28 @@ int main(int argc, char** argv)
     const double secs          = static_cast<double>(elapsed) / 1e9;
     const uint64_t link_errors = protocol_errors.load(std::memory_order_relaxed) + report.errors;
     const uint64_t notify_writes = writes_end > writes_begin ? writes_end - writes_begin : 0;
+    const uint64_t io_total_bytes_all = io_total_bytes[0] + (io_threads > 1 ? io_total_bytes[1] : 0);
+    const double avg_payload =
+        io_total > 0 ? static_cast<double>(io_total_bytes_all) / static_cast<double>(io_total) : 0.0;
+    char payload_desc[64];
+    if (random_payload)
+        std::snprintf(payload_desc, sizeof(payload_desc), "随机[%u,%u]", random_min, random_max);
+    else
+        std::snprintf(payload_desc, sizeof(payload_desc), "%zu", payload);
 
-    std::printf("模式=%s 写侧业务=%d IO=%d payload=%zu batch=%d work=%lluns ring=%zuKiB 连接=%d  %.3fs\n",
-                mode == 0 ? "拷贝路径" : "零拷贝队列", 1, io_threads, payload, batch,
+    std::printf("模式=%s 写侧业务=%d IO=%d payload=%s batch=%d work=%lluns ring=%zuKiB 连接=%d  %.3fs\n",
+                mode == 0 ? "拷贝路径" : "零拷贝队列", 1, io_threads, payload_desc, batch,
                 static_cast<unsigned long long>(prod_work_ns), shm::DefaultRingChannel::Ring::kCapacity / 1024,
                 io_threads, secs);
     std::printf("  生产 %llu 条，计时窗口内发送 %llu 条，接收端累计接收 %llu 条，链路错误 %llu\n",
                 static_cast<unsigned long long>(biz_total_count), static_cast<unsigned long long>(io_total),
                 static_cast<unsigned long long>(report.received), static_cast<unsigned long long>(link_errors));
-    std::printf("  发送端吞吐 %.2f GB/s（%.1f 万条/s）\n",
-                static_cast<double>(io_total) * static_cast<double>(payload) / secs / 1e9,
-                static_cast<double>(io_total) / secs / 1e4);
-    std::printf("  计时窗口内流量 %.2f GB（%llu 条 × %zu B）\n",
-                static_cast<double>(io_total) * static_cast<double>(payload) / 1e9,
-                static_cast<unsigned long long>(io_total), payload);
+    std::printf("  发送端吞吐 %.2f GB/s（%.1f 万条/s，平均包长 %.0f B）\n",
+                static_cast<double>(io_total_bytes_all) / secs / 1e9,
+                static_cast<double>(io_total) / secs / 1e4, avg_payload);
+    std::printf("  计时窗口内流量 %.2f GB（%llu 条，平均包长 %.0f B）\n",
+                static_cast<double>(io_total_bytes_all) / 1e9,
+                static_cast<unsigned long long>(io_total), avg_payload);
     std::printf("  发送端唤醒对端 %llu 次（eventfd 写，%.0f 次/s）；接收端 Wait 唤醒 %llu 次"
                 "（计时窗口内收 %llu 条，平均每次 %.1f 条）\n",
                 static_cast<unsigned long long>(notify_writes),

@@ -420,8 +420,41 @@ void zero_copy_send_state_machine()
     MessageView view;
     CHECK(loop.server.TryReceive(&view) == ErrorCode::kWouldBlock);
     CHECK(loop.client.TrySend(shm::Buffer(payload, sizeof(payload))) == ErrorCode::kOk);
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kOk);  // 先消费这条 16 字节消息
+    CHECK(view.bytes.size == sizeof(payload));
+
+    // CommitSendDeferred() 后对端仍不可见，NotifyPeer() 才发布。
+    CHECK(loop.client.ReserveSend(64, &slot) == ErrorCode::kOk);
+    std::memset(slot.data, 0x33, slot.size);
+    CHECK(loop.client.CommitSendDeferred() == ErrorCode::kOk);
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kWouldBlock);
+    CHECK(loop.client.NotifyPeer() == ErrorCode::kOk);
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kOk);
+    CHECK(view.bytes.size == 64);
+    CHECK(static_cast<const char*>(view.bytes.data)[0] == 0x33);
+
+    // CommitSendDeferred() 后再预留并取消：已提交的帧不能被 Cancel 一并回滚。
+    CHECK(loop.client.ReserveSend(64, &slot) == ErrorCode::kOk);
+    std::memset(slot.data, 0x11, slot.size);
+    CHECK(loop.client.CommitSendDeferred() == ErrorCode::kOk);  // 只推进写位置，尚未发布
+    CHECK(loop.client.ReserveSend(64, &slot) == ErrorCode::kOk);
+    loop.client.CancelSend();  // 取消第二条，第一条必须仍然可收到
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kOk);
+    CHECK(view.bytes.size == 64);
+    CHECK(static_cast<const char*>(view.bytes.data)[0] == 0x11);
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kWouldBlock);
+
+    // 预留未提交时调用 NotifyPeer：不得清掉预留，后续 CommitSend 仍要生效。
+    CHECK(loop.client.ReserveSend(64, &slot) == ErrorCode::kOk);
+    std::memset(slot.data, 0x22, slot.size);
+    CHECK(loop.client.NotifyPeer() == ErrorCode::kOk);
+    CHECK(loop.client.CommitSend() == ErrorCode::kOk);
+    CHECK(loop.server.TryReceive(&view) == ErrorCode::kOk);
+    CHECK(view.bytes.size == 64);
+    CHECK(static_cast<const char*>(view.bytes.data)[0] == 0x22);
 
     // 预留后关闭连接：未提交的数据不得泄漏给对端。
+    CHECK(loop.client.TrySend(shm::Buffer(payload, sizeof(payload))) == ErrorCode::kOk);
     CHECK(loop.client.ReserveSend(512, &slot) == ErrorCode::kOk);
     std::memset(slot.data, 0x5a, slot.size);
     loop.client.Close();

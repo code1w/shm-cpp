@@ -1,0 +1,11 @@
+date: 2026-12-11
+kernel: 3.10.0-1160.el7.x86_64
+cpu: Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 64 logical (2 sockets), governor powersave
+compiler: GCC 11.2.0, Release -O2 -DNDEBUG, -mtune=native
+build: -DSHM_IPC_RING_CAPACITY_KB=4096
+workload: ./build/bench_pool 1 1 10240 <batch> 5 10 14 26 1 0 <socket> 0 1
+workload: ./build/bench_pool 1 1 262144 64 5 10 14 26 1 0 <socket> 0 1
+workload: ./build/bench_pool 1 1 262144 64 5 10 14 26 1 0 <socket> 0 1 256-262144
+topology: producer business thread cpu 10, producer IO thread cpu 14, receiver IO thread cpu 26
+change: CommitSendDeferred() defers write_pos release store to NotifyPeer(); Publish flushes pending commits first
+tests: test_connection test_codec test_ringbuf_boundary test_random_batch test_reactor test_ringbuf_process test_ringbuf_wrap test_ringbuf_model

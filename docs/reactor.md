@@ -87,6 +87,7 @@ if (ec == shm::ErrorCode::kOk)
 | `TryReceiveBatch(views, max, count*)` | `ErrorCode` + 条数 | 批量收割，一次 `CommitRead`；`max` 由数组容量决定 |
 | `TrySend(ConstBuffer)` / `TrySend(const T&)` | `ErrorCode` | 非阻塞发送一条；`kWouldBlock` 表示环满 |
 | `ReserveSend(len, slot*)` / `CommitSend()` | `ErrorCode` | 零拷贝发送：直接写进环内预留空间，省掉一次 memcpy |
+| `CommitSendDeferred()` | `ErrorCode` | 只提交不发布；整批后 `NotifyPeer()` 一次发布并通知 |
 | `TrySendMessages(payloads, count, committed*)` | `ErrorCode` + 已提交条数 | 一次编码多帧，只发布一次写位置 |
 
 ### 零拷贝发送
@@ -104,10 +105,15 @@ if (peer.ReserveSend(1024, &slot) == shm::ErrorCode::kOk)
 }
 ```
 
-- 帧头在 `ReserveSend` 时写入，`CommitSend` 之前整帧对对端不可见。
+- 帧头在 `ReserveSend` 时写入；发布之前（`CommitSend()`，或 `CommitSendDeferred()`
+  之后的 `NotifyPeer()`）整帧对对端不可见。
 - 预留期间写位置被占用：再次 `ReserveSend` 或调用 `TrySend` / `TrySendMessages` 都返回 `kWouldBlock`。
 - `CancelSend()` 放弃预留且不发布任何数据；`Close()` 与移动都会丢弃未提交的预留。
 - 非镜像映射下帧跨越环尾时无法连续预留，返回 `kWouldBlock`，此时应改用 `TrySend`。
+
+多帧批量发布：逐帧 `CommitSendDeferred()` 只推进写位置，整批写完后调用一次
+`NotifyPeer()`，用单次 `write_pos` release store 发布整批，再写一次通知 eventfd。
+单帧场景直接用 `CommitSend()`，它等价于 `CommitSendDeferred()` + `NotifyPeer()`。
 
 实测（单进程回环，含一次完整往返；编码函数为同一份 `noinline` 代码，仅输出目的地不同）：
 

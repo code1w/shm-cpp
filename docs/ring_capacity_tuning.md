@@ -131,7 +131,7 @@ PA:   同一份物理页，在两个 VA 区间各出现一次
   多 IO 线程实验使用 **1 个业务线程 + 2 个 IO 线程 + 2 条连接**，每个 IO 线程
   独占一条连接及其 4 MiB 写环；
 - 发送路径：**零拷贝队列模式**（`mode=1`）。业务线程只创建携带逻辑字段的 `Item`
-  并写入无锁队列；IO 线程批量出队后执行 `ReserveSend → Item::SerializeTo → CommitSend(false)`，
+  并写入无锁队列；IO 线程批量出队后执行 `ReserveSend → Item::SerializeTo → CommitSendDeferred()`，
   整批写完后调用一次 `NotifyPeer()`；
 - 接收端：默认单 IO 线程，独占一个 `Reactor`，用 `TryReceiveBatch` 收割，环空时在
   `Reactor::Wait` 上睡眠，由发送端写通知 eventfd 唤醒；多 IO 线程实验每条连接

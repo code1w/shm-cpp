@@ -257,39 +257,56 @@ class Connection : public detail::NonCopyable
         *out           = MutableBuffer{direct + sizeof(MsgHeader), payload_len};
         return ErrorCode::kOk;
     }
-    /// @brief 提交 ReserveSend 的预留并发布；未预留时返回 kInvalidArgument
-    /// @param notify 发布后是否写通知 eventfd。批量发布时可对每帧传 false，
-    ///               整批写完后调用 NotifyPeer() 统一唤醒，摊薄通知开销
+    /// @brief 提交 ReserveSend 的预留，发布 write_pos 并写通知 eventfd
     [[nodiscard]]
-    ErrorCode CommitSend(bool notify = true) noexcept
+    ErrorCode CommitSend() noexcept
+    {
+        const auto ec = CommitSendDeferred();
+        if (ec != ErrorCode::kOk)
+            return ec;
+        return NotifyPeer();
+    }
+    /// @brief 提交 ReserveSend 的预留但不发布：write_pos 留到 NotifyPeer() 统一发布
+    ///
+    /// 逐帧 CommitSendDeferred() 只推进写位置；整批写完后调用一次 NotifyPeer()，
+    /// 用单次 write_pos release store 发布整批，再写一次通知 eventfd。
+    /// 调用 NotifyPeer() 之前，已提交的帧对对端不可见。
+    [[nodiscard]]
+    ErrorCode CommitSendDeferred() noexcept
     {
         if (!send_reserved_)
             return ErrorCode::kInvalidArgument;
         send_batch_.CommitReserve(reserved_size_);
         send_reserved_ = false;
-        send_batch_.Flush();
         ++sequence_;
-        if (!notify)
-            return ErrorCode::kOk;
-        return NotifyPeer();
+        return ErrorCode::kOk;
     }
-    /// @brief 唤醒对端：一次发布多帧后调用一次（配合 CommitSend(false)）
+    /// @brief 唤醒对端：一次发布多帧后调用一次（配合 CommitSendDeferred()）
     ///
-    /// 逐帧 CommitSend(false) 只推进 write_pos；整批写完后调用本函数写一次通知
+    /// 逐帧 CommitSendDeferred() 只推进写位置，不发布 write_pos；整批写完后调用
+    /// 本函数，先把累积的写位置一次性发布（单次 release store），再写一次通知
     /// eventfd。对端醒着时仍按 reader_wait 状态跳过，不会多写。
     [[nodiscard]]
     ErrorCode NotifyPeer() noexcept
     {
+        // 有未提交的预留时不能 Flush：Flush() 会清掉 reserved_，导致后续 CommitSend
+        // 的 CommitReserve 静默失效。此时已提交的帧留到 CommitSend()/CancelSend()
+        // 再统一发布。
+        if (!send_reserved_)
+            send_batch_.Flush();  // 发布 CommitSendDeferred() 累积的帧；无待发布写入时为空操作
         const auto notified = Access::Notify(channel_);
         if (notified != ErrorCode::kOk)
             Close(notified);
         return notified;
     }
-    /// @brief 放弃当前预留，不发布任何数据；未预留时无效果
+    /// @brief 放弃当前预留；未预留时无效果
+    ///
+    /// 此前 CommitSendDeferred() 已提交的帧会先被发布，不会因本次取消而丢失。
     void CancelSend() noexcept
     {
         if (!send_reserved_)
             return;
+        send_batch_.Flush();  // 先发布已提交的帧，避免 Cancel() 以 w_start_ 为边界一并回滚
         send_reserved_ = false;
         send_batch_.Cancel();
     }
@@ -416,6 +433,9 @@ class Connection : public detail::NonCopyable
             return closed_ ? terminal_ : ErrorCode::kNotInitialized;
         if (send_reserved_)
             return ErrorCode::kWouldBlock;  // 写位置已被 ReserveSend 占用
+        // 先发布此前 CommitSendDeferred() 累积的帧：下面的 Cancel()/RewindTo() 以
+        // w_start_ 为回滚边界，若不先 Flush，失败路径会把已提交的零拷贝帧一并丢弃。
+        send_batch_.Flush();
         // 写入器随连接长期持有：读位置快照跨批发复用，不必每条消息都重读对端缓存行。
         auto& batch      = send_batch_;
         ErrorCode result = ErrorCode::kOk;
