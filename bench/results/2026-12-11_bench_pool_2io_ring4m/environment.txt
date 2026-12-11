@@ -1,0 +1,8 @@
+date: 2026-12-11
+kernel: 3.10.0-1160.el7.x86_64
+cpu: Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 64 logical (2 sockets), governor powersave
+compiler: GCC 11.2.0, Release -O2 -DNDEBUG, -mtune=native
+build: -DSHM_IPC_RING_CAPACITY_KB=4096
+workload: ./build/bench_pool 1 2 262144 64 <seconds> 10 14 26 1 0 <socket> 0 1
+topology: producer business thread cpu 10, producer IO threads cpu 14 / 16, receiver IO threads cpu 26 / 28 (NUMA node 0)
+tlb: CPUID.02H descriptors 01 63 03 76 FF B5 F0 C3 -> L1 DTLB 64x4KiB (0x03, 256 KiB), STLB 1536x4KiB (0xC3, 6-way, 6 MiB)

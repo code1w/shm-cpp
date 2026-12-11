@@ -1,5 +1,7 @@
 # 字节跳动 Shmipc 实现分析
 
+> 调研记录（2026-11-26）。本文分析外部项目的固定提交，不是本仓库的当前设计说明。
+
 调研日期：2026-11-26。对象是字节跳动 CloudWeGo 的 [shmipc-go](https://github.com/cloudwego/shmipc-go)。分析固定在提交 [`55c241eea321071278d1ee7f7c46292d23e50a5b`](https://github.com/cloudwego/shmipc-go/tree/55c241eea321071278d1ee7f7c46292d23e50a5b)，该提交日期为 2025-10-21；这是本次拉取时仓库 HEAD，并非声称项目此后没有其他分支或发布。
 
 本报告依据公开源码静态阅读，没有执行该项目的测试、重新测量其性能，也没有验证字节内部生产部署。官方历史 benchmark 与本仓库结果不能直接比较。

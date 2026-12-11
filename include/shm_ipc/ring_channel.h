@@ -150,7 +150,7 @@ class ChannelBatchWriter
 /**
  * @brief 双向共享内存环形通道
  */
-template <std::size_t Capacity = 8 * 1024 * 1024>
+template <std::size_t Capacity = SHM_IPC_RING_CAPACITY>
 class RingChannel
 {
     friend struct detail::ChannelAccess<Capacity>;

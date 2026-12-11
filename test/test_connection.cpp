@@ -405,7 +405,9 @@ void zero_copy_send_state_machine()
     // 长度非法。
     CHECK(loop.client.ReserveSend(0, &slot) == ErrorCode::kInvalidArgument);
     CHECK(loop.client.ReserveSend(1024, nullptr) == ErrorCode::kInvalidArgument);
-    CHECK(loop.client.ReserveSend(8u * 1024 * 1024, &slot) == ErrorCode::kInvalidArgument);
+    // 超过环的单帧上限（随构建的环容量变化，不能写死字节数）
+    CHECK(loop.client.ReserveSend(shm::DefaultRingChannel::kMaxWriteSize - sizeof(shm::MsgHeader) + 1, &slot) ==
+          ErrorCode::kInvalidArgument);
 
     CHECK(loop.client.ReserveSend(512, &slot) == ErrorCode::kOk);
     // 预留期间不能再预留，其他发送接口也让路。
@@ -482,9 +484,11 @@ void zero_copy_send_saturates_ring()
     // 接收端不读，持续零拷贝发送直到环满；环满时必须返回 kWouldBlock
     // 而不是给出一个越界的指针。
     const std::size_t size = 256 * 1024;
-    std::size_t sent       = 0;
-    ErrorCode ec           = ErrorCode::kOk;
-    while (ec == ErrorCode::kOk && sent < 64)
+    // 迭代上限按环容量算：环多大都要能写到满，不能写死次数。
+    const std::size_t max_frames = shm::DefaultRingChannel::Ring::kCapacity / size + 4;
+    std::size_t sent             = 0;
+    ErrorCode ec                 = ErrorCode::kOk;
+    while (ec == ErrorCode::kOk && sent < max_frames)
     {
         shm::MutableBuffer slot{};
         ec = loop.client.ReserveSend(size, &slot);

@@ -17,7 +17,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <vector>
 
+#include "bench_util.h"
 #include "controlled_message.h"
 #include "random_batch.h"
 
@@ -29,53 +31,23 @@ uint64_t now() noexcept
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
 }
-bool sample(uint64_t sequence) noexcept
-{
-    uint64_t x = sequence + 0x9e3779b97f4a7c15ULL;
-    x          = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    x          = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-    return (x ^ (x >> 31)) % 64 == 0;
-}
-struct histogram
-{
-    std::array<uint64_t, 4096> bins{};
-    uint64_t samples = 0;
-    void add(uint64_t value) noexcept
-    {
-        if (!value)
-            value = 1;
-        const unsigned exponent = 63 - __builtin_clzll(value);
-        const uint64_t base     = uint64_t(1) << exponent;
-        ++bins[exponent * 64 + (value - base) * 64 / base];
-        ++samples;
-    }
-    uint64_t percentile(double p) const noexcept
-    {
-        const auto rank      = static_cast<uint64_t>(std::ceil(samples * p));
-        uint64_t accumulated = 0;
-        for (unsigned i = 0; i < bins.size(); ++i)
-            if ((accumulated += bins[i]) >= rank && rank)
-            {
-                const uint64_t base = uint64_t(1) << (i / 64);
-                return base + ((i % 64 + 1) * base + 63) / 64;
-            }
-        return 0;
-    }
-};
-
 struct benchmark
 {
     shm::Reactor reactor;
     shm::Connection peer;
     BenchmarkMessage outgoing{}, incoming{};
     acceptance_bench::RandomBatch batches;
-    std::array<uint64_t, 256> timestamps{};
+    // 采样时间戳按最大 batch 分配：环形缓冲小于在途帧数时，尚未回声的采样会被
+    // 覆盖，测出来的 RTT 不可信。batch 现在可以开得比单次收割上限大得多。
+    std::vector<uint64_t> timestamps;
     std::array<shm::MessageView, 256> views{};  // 复用，避免每次收割都初始化
-    histogram latency;
+    acceptance_bench::histogram latency;
     uint64_t sent = 0, received = 0, target = 0, measured = 0, start = 0, end = 0, phase_end = 0;
     uint64_t batch_count = 0, batch_messages = 0, prefix_count = 0, prefix_hash = 14695981039346656037ULL;
     uint64_t seed;
     double seconds;
+    uint64_t measure_cpu0 = 0;  // 测量阶段起点的进程 CPU 时间
+    acceptance_bench::CpuGovernor* governor = nullptr;
     bool busy = false, measuring = false, completed = false, failed = false;
     std::unique_ptr<char[]> payload;  // 原始负载模式（payload_bytes>0）的发送缓冲区
     uint32_t payload_bytes = 0;
@@ -83,6 +55,7 @@ struct benchmark
               uint32_t raw_bytes = 0) noexcept
         : batches(low, high, initial_seed), seed(initial_seed), seconds(duration), busy(spin)
     {
+        timestamps.assign(high, 0);
         std::memset(outgoing.payload, 42, sizeof(outgoing.payload));
         if (raw_bytes)
         {
@@ -117,8 +90,8 @@ struct benchmark
     {
         while (sent < target)
         {
-            if (measuring && sample(sent))
-                timestamps[sent % timestamps.size()] = now();
+            if (measuring && acceptance_bench::Sampled(sent))
+                timestamps[sent % timestamps.size()] = now();  // 在途帧数 <= high，取模即精确索引
             E ec;
             if (payload_bytes)
             {
@@ -143,14 +116,14 @@ struct benchmark
             return;  // 等接收端排空后继续
         }
     }
-    void receive() noexcept
+    std::size_t receive() noexcept
     {
         std::size_t count = 0;
         const auto ec     = peer.TryReceiveBatch(views.data(), views.size(), &count);
         if (ec != E::kOk && ec != E::kWouldBlock)
         {
             fail(ec);
-            return;
+            return 0;
         }
         for (std::size_t i = 0; i < count; ++i)
         {
@@ -162,7 +135,7 @@ struct benchmark
                 if (views[i].bytes.size != payload_bytes || sequence != received)
                 {
                     fail(E::kProtocol);
-                    return;
+                    return 0;
                 }
             }
             else
@@ -172,17 +145,18 @@ struct benchmark
                     message.sequence != received)
                 {
                     fail(E::kProtocol);
-                    return;
+                    return 0;
                 }
             }
             if (measuring)
             {
                 ++measured;
-                if (sample(received))
+                if (acceptance_bench::Sampled(received))
                     latency.add(arrival - timestamps[received % timestamps.size()]);
             }
             ++received;
         }
+        return count;
     }
     void run() noexcept
     {
@@ -193,13 +167,48 @@ struct benchmark
             if (sent < target)
             {
                 send();
+                if (failed)
+                    return;  // 发送侧已经终止，别再进下面的 Wait
                 progress = progress || sent == target;
             }
             receive();
+            // 连接已终止时必须立刻退出：Close() 已把所有 Channel 注销，
+            // 再往下走到 Reactor::Wait(-1) 会因没有待等待的 fd 而永久睡眠。
+            if (failed)
+                return;
             progress = progress || peer.ReadableBytes() > 0;
             if (received >= target && sent >= target)
             {
                 const auto time = now();
+                if (governor)
+                {
+                    // 调速阶段：先让 CPU 收敛进目标区间，再开始计时。
+                    const uint64_t idle = governor->OnBatch();
+                    if (time >= phase_end)
+                    {
+                        if (measuring)
+                        {
+                            end       = time;
+                            completed = true;
+                            break;
+                        }
+                        if (governor->converged())
+                        {
+                            measuring = true;
+                            start     = time;
+                            phase_end = time + uint64_t(seconds * 1e9);
+                            measure_cpu0 = acceptance_bench::CpuTimeNs();
+                            batches.Reset(seed);
+                        }
+                        else
+                        {
+                            phase_end = time + 100000000ULL;  // 未收敛，100 ms 后再查
+                        }
+                    }
+                    acceptance_bench::SleepNs(idle);
+                    next_batch();
+                    continue;
+                }
                 if (time >= phase_end)
                 {
                     if (measuring)
@@ -218,6 +227,10 @@ struct benchmark
             }
             // busy 模式纯自旋：快路径只读共享内存，不产生系统调用。
             if (busy)
+                continue;
+            // 环里还有没收割完的数据就别睡（TryReceiveBatch 装满数组返回时若环已空
+            // 会自行声明等待，见 connection.h）。
+            if (peer.ReadableBytes() > 0)
                 continue;
             if (reactor.Wait(-1) != E::kOk)
             {
@@ -238,8 +251,13 @@ int main(int argc, char** argv)
     const uint64_t seed  = argc > 5 ? std::strtoull(argv[5], nullptr, 10) : 1;
     const unsigned low   = argc > 6 ? static_cast<unsigned>(std::atoi(argv[6])) : 1;
     const auto raw_bytes = argc > 7 ? static_cast<uint32_t>(std::strtoul(argv[7], nullptr, 10)) : 0u;
+    // CPU_LO / CPU_HI（百分比）：给出时启用闭环调速，把本进程 CPU 压进该区间后再计时。
+    const bool governed = argc > 9;
+    acceptance_bench::CpuGovernor governor(governed ? std::atof(argv[8]) / 100.0 : 0.0,
+                                           governed ? std::atof(argv[9]) / 100.0 : 1.0);
 
     benchmark bench(high, seconds, seed, busy, low, raw_bytes);
+    bench.governor = governed ? &governor : nullptr;
     const auto ec = bench.peer.Connect(shm::Endpoint(path));
     if (ec != E::kOk)
     {
@@ -270,13 +288,23 @@ int main(int argc, char** argv)
     if (bench.failed || !bench.completed)
         return 1;
     const auto elapsed = static_cast<double>(bench.end - bench.start) / 1e9;
-    std::printf("{\"rpc_s\":%.3f,\"messages\":%llu,\"seconds\":%f,\"p50_ns\":%llu,\"p99_ns\":%llu,\"samples\":%llu,"
-                "\"batch_mean\":%f,\"prefix_count\":%llu,\"prefix_hash\":%llu,\"payload_bytes\":%u}\n",
+    const auto cpu_pct = bench.governor
+                             ? static_cast<double>(acceptance_bench::CpuTimeNs() - bench.measure_cpu0) / 1e9 /
+                                   elapsed * 100.0
+                             : -1.0;
+    std::printf("{\"rpc_s\":%.3f,\"messages\":%llu,\"seconds\":%f,\"mean_ns\":%.1f,\"p50_ns\":%llu,\"p99_ns\":%llu,"
+                "\"samples\":%llu,\"batch_mean\":%f,\"cpu_pct\":%.1f,\"below_target\":%d,\"unsettled\":%d,"
+                "\"period_ns\":%llu,"
+                "\"prefix_count\":%llu,\"prefix_hash\":%llu,\"payload_bytes\":%u}\n",
                 bench.measured / elapsed, static_cast<unsigned long long>(bench.measured), elapsed,
+                bench.latency.mean(),
                 static_cast<unsigned long long>(bench.latency.percentile(0.5)),
                 static_cast<unsigned long long>(bench.latency.percentile(0.99)),
                 static_cast<unsigned long long>(bench.latency.samples),
                 bench.batch_count ? static_cast<double>(bench.batch_messages) / bench.batch_count : 0.0,
+                cpu_pct, bench.governor && bench.governor->below_target() ? 1 : 0,
+                bench.governor && bench.governor->unsettled() ? 1 : 0,
+                static_cast<unsigned long long>(bench.governor ? bench.governor->period_ns() : 0),
                 static_cast<unsigned long long>(bench.prefix_count),
                 static_cast<unsigned long long>(bench.prefix_hash),
                 static_cast<unsigned>(bench.payload_bytes ? bench.payload_bytes : kBenchmarkEncodedBytes));

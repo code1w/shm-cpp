@@ -1,0 +1,843 @@
+/**
+ * @file bench_pool.cpp
+ * @brief 发送端「业务线程 → 无锁队列 → IO 线程 → Connection」的单向吞吐基准
+ *
+ * 这是两个真实进程之间的一条正式链路：
+ *   - 接收进程（fork 出的子进程）用 Acceptor 监听一个 Unix socket 路径；
+ *   - 发送进程（父进程）用 Connection::Connect 建立 1 或 2 条连接；
+ *   - 两端都由 Reactor 驱动 Progress() 完成握手，经 SCM_RIGHTS 交换 memfd 与
+ *     通知 eventfd，共享内存环由握手准备（与 src/reactor_echo_* 相同）；
+ *   - 握手完成后发送端不再使用 Reactor：它只发送，而环协议没有“写空间就绪”
+ *     通知，环满时 IO 线程只能重试 TrySendMessages；
+ *   - 接收端每条连接的 IO 线程独占一个 Reactor，用 TryReceiveBatch 收割，环空时在
+ *     Reactor::Wait 上睡眠，由对端发布消息时写通知 eventfd 唤醒，全程不开启
+ *     busy 轮询。
+ *
+ * 只测发送单侧，两种发送路径（mode）：
+ *   - 0 拷贝路径：业务线程为每条消息分配一个 Item（内含 payload 缓冲区），
+ *     以 unique_ptr<Item> 入队；IO 线程批量出队后用 TrySendMessages 发送
+ *     （真实帧头 + 发布 + 通知路径），Item 在消息写进环后析构释放缓冲区。
+ *     ConcurrentQueue 本身无界，用全局在途消息数上限做背压。
+ *   - 1 零拷贝队列：业务线程只创建携带逻辑字段的 Item（不填充 payload）并入队；
+ *     IO 线程批量出队后逐条 ReserveSend，调用 Item::SerializeTo 直接把消息写进
+ *     环内预留空间，再 CommitSend(false)，整批写完后 NotifyPeer() 统一唤醒一次。
+ *     业务线程不写环，环操作、序列化与通知全部由 IO 线程承担。
+ *     mode=1 且 IO 线程数=2 时，业务线程仍只有一个，但会建立 2 条连接，
+ *     每个 IO 线程独占一条连接及其 4 MiB 写环；接收端同样每个连接一个 IO 线程。
+ *     该模式用于验证“每核一条环”能否绕开单环 TLB 上限、按核扩展写带宽。
+ * 接收端是正式但轻量的 sink：IO 线程在自己的 Reactor 上
+ * eventfd 驱动地调用 Connection::TryReceiveBatch 收割，校验帧长与序号后丢弃，
+ * 不参与计时；payload 不在返回后读取（原因见接收端注释）。
+ *
+ * 说明：备忘要求 SHM 基准一律 busy 轮询；本文件按需求改为接收端 eventfd
+ * 模式（IO 线程 Reactor::Wait），因此吞吐与 busy 模式的历史数据不可直接比较。
+ *
+ * 用法：./bench_pool <写侧业务线程，固定1> <IO线程：1或2，mode=1> <包长> <batch> <秒>
+ *                 <写业务基核> <写IO基核> <读IO基核> [核间距，忽略] [写侧业务耗时ns] [socket路径]
+ *                 [业务线程CPU%目标，0=全速不限] [mode：0=拷贝 1=零拷贝队列]
+ *   固定 1 个业务线程；mode=1 时 IO 线程可 1 或 2，每个 IO 线程独占一条连接
+ *   和一条 4 MiB 写环。包长是 payload 字节数，
+ *   Connection 会另加 8 字节帧头；包长因此不能超过环的单次写入上限减 8。
+ *   计时前有 200ms 预热；输出中的“接收端累计接收”包含预热与收尾阶段。
+ *   计时窗口内同时统计发送端写通知 eventfd 的次数（/proc/self/io 的 syscw
+ *   增量，窗口内发送端只有这一种 write 系统调用）与接收端被唤醒的次数。
+ */
+
+#include <shm_ipc/acceptor.h>
+#include <shm_ipc/connection.h>
+#include <shm_ipc/reactor.h>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <thread>
+#include <vector>
+
+#include <sched.h>
+#include <csignal>
+#include <signal.h>
+#include <sys/eventfd.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "bench_util.h"
+#include "concurrentqueue.h"
+
+namespace {
+
+using shm::Connection;
+using shm::ErrorCode;
+using shm::MessageView;
+
+/// @brief 业务消息的 payload 头：发送端写进消息，作为真实消息内容的一部分
+struct PayloadHeader
+{
+    uint64_t magic;
+    uint64_t seq;
+};
+constexpr uint64_t kMagic         = 0x73686d706f6f6c31ULL;  // "shmpool1"
+constexpr std::size_t kHeaderSize = sizeof(PayloadHeader);
+
+void FillPayload(char* dst, uint64_t seq, uint32_t len);
+
+/// @brief 队列里传递的消息：零拷贝路径只带逻辑字段，由 SerializeTo 直接写环；
+///        拷贝路径额外带 payload 缓冲区
+struct Item
+{
+    /// @brief 零拷贝序列化：把消息直接写进指定的目标内存（环内预留空间）
+    void SerializeTo(char* dst) const
+    {
+        FillPayload(dst, seq, len);
+    }
+
+    std::unique_ptr<char[]> data;  ///< 仅拷贝路径使用：业务线程已填充的 payload
+    uint64_t seq                 = 0;  ///< 业务序号
+    uint32_t len                 = 0;  ///< payload 字节数
+};
+
+/// @brief 接收端通过 ctrl socketpair 上报的结果
+struct Report
+{
+    uint64_t received;
+    uint64_t received_counted;  ///< 计时窗口内接收的消息数
+    uint64_t wakeups;           ///< 计时窗口内 Reactor::Wait 被通知唤醒的次数
+    uint32_t errors;
+    uint32_t pad;
+    double io_cpu_pct;   ///< 接收 IO 线程 0 的 CPU
+    double io_cpu_pct2;  ///< 接收 IO 线程 1 的 CPU（单连接时为 0）
+};
+
+volatile uint64_t g_spin = 0;  ///< 空转计数器，防止耗时循环被优化掉
+
+/// @brief 读取本进程累计 write 系统调用数（/proc/self/io 的 syscw）
+///
+/// 发送端在计时窗口内只有通知 eventfd 的 write 这一种写系统调用，因此 syscw
+/// 增量就是"唤醒对端的次数"。socketpair 上的控制命令写入不计入窗口。
+uint64_t ReadWriteSyscalls()
+{
+    std::FILE* file = std::fopen("/proc/self/io", "r");
+    if (!file)
+        return 0;
+    char line[128];
+    uint64_t value = 0;
+    while (std::fgets(line, sizeof(line), file))
+    {
+        unsigned long long parsed = 0;
+        if (std::sscanf(line, "syscw: %llu", &parsed) == 1)
+        {
+            value = parsed;
+            break;
+        }
+    }
+    std::fclose(file);
+    return value;
+}
+
+void PinToCpu(int cpu)
+{
+    if (cpu < 0)
+        return;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    if (::sched_setaffinity(0, sizeof(set), &set) < 0)
+        std::perror("sched_setaffinity");
+}
+
+uint64_t NowNs()
+{
+    timespec ts{};
+    ::clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
+}
+
+/** @brief 空转指定纳秒，模拟业务处理 / 序列化的 CPU 开销 */
+void Burn(uint64_t ns)
+{
+    if (!ns)
+        return;
+    const uint64_t until = NowNs() + ns;
+    while (NowNs() < until)
+        ++g_spin;
+}
+
+/** @brief 写满 size 字节；socketpair 可能短写，EINTR 重试 */
+bool WriteFull(int fd, const void* data, std::size_t size)
+{
+    const auto* p = static_cast<const char*>(data);
+    while (size)
+    {
+        const auto n = ::write(fd, p, size);
+        if (n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            return false;
+        }
+        if (n == 0)
+            return false;
+        p += n;
+        size -= static_cast<std::size_t>(n);
+    }
+    return true;
+}
+
+/** @brief 读满 size 字节；对端关闭返回 false */
+bool ReadFull(int fd, void* data, std::size_t size)
+{
+    auto* p = static_cast<char*>(data);
+    while (size)
+    {
+        const auto n = ::read(fd, p, size);
+        if (n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            return false;
+        }
+        if (n == 0)
+            return false;
+        p += n;
+        size -= static_cast<std::size_t>(n);
+    }
+    return true;
+}
+
+/** @brief 推进一条连接的握手直到完成；失败返回 false */
+bool PumpHandshake(Connection& peer, shm::Reactor& reactor, const char* who)
+{
+    for (int iter = 0; iter < 10000; ++iter)
+    {
+        if (peer.HandshakeDone())
+            return true;
+        const auto ec = peer.Progress();
+        if (ec != ErrorCode::kOk && ec != ErrorCode::kNotInitialized)
+        {
+            std::fprintf(stderr, "%s handshake: %s\n", who, shm::ErrorCodeName(ec));
+            return false;
+        }
+        (void)reactor.Wait(1);
+    }
+    std::fprintf(stderr, "%s handshake did not complete\n", who);
+    return false;
+}
+
+/** @brief 把一条消息写进 payload 缓冲区：头 + 由序号决定的填充字节 */
+void FillPayload(char* dst, uint64_t seq, uint32_t len)
+{
+    const int pattern = static_cast<int>(seq & 0x7f);
+    if (len >= kHeaderSize)
+    {
+        const PayloadHeader header{kMagic, seq};
+        std::memcpy(dst, &header, sizeof(header));
+        std::memset(dst + sizeof(header), pattern, len - sizeof(header));
+    }
+    else
+    {
+        std::memset(dst, pattern, len);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 接收进程：Acceptor 监听 → 握手 → 每个 IO 线程一个 Reactor，eventfd 模式收割
+// ---------------------------------------------------------------------------
+
+int RunReceiver(const char* path, int ctrl_fd, int cons_io_cpu, uint32_t payload, int nconn)
+{
+    ::alarm(30);  // 等待连接与握手的兜底，避免父进程异常退出后留下孤儿进程
+    ::unlink(path);
+    shm::Reactor handshake_reactor;  // 只用于 accept 与握手
+    shm::Acceptor acceptor;
+    auto ec = acceptor.Open(shm::Endpoint(path), 16);
+    if (ec != ErrorCode::kOk)
+    {
+        std::fprintf(stderr, "receiver listen %s: %s\n", path, shm::ErrorCodeName(ec));
+        return 1;
+    }
+    acceptor.Attach(handshake_reactor);
+    const char listening = 1;
+    if (!WriteFull(ctrl_fd, &listening, 1))
+        return 1;
+
+    std::array<Connection, 2> peers;
+    for (int i = 0; i < nconn; ++i)
+    {
+        for (;;)
+        {
+            const auto accepted = acceptor.TryAccept(&peers[i]);
+            if (accepted == ErrorCode::kWouldBlock)
+            {
+                if (handshake_reactor.Wait(-1) != ErrorCode::kOk)
+                    return 1;
+                continue;
+            }
+            if (accepted != ErrorCode::kOk)
+            {
+                std::fprintf(stderr, "receiver accept: %s\n", shm::ErrorCodeName(accepted));
+                return 1;
+            }
+            break;
+        }
+        peers[i].Attach(handshake_reactor);
+        if (!PumpHandshake(peers[i], handshake_reactor, "receiver"))
+            return 1;
+        // 从握手 Reactor 注销；IO 线程会把自己的连接挂到独占的 Reactor 上。
+        // 不调用 SetBusyPolling：接收端保持 eventfd 通知模式，环空时在 Reactor::Wait 睡眠。
+        peers[i].Detach();
+    }
+
+    // 停止唤醒 fd：IO 线程的 Reactor 监听它，主线程写一次即可唤醒。
+    const int stop_fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (stop_fd < 0)
+    {
+        std::perror("eventfd(stop)");
+        return 1;
+    }
+
+    std::atomic<int> stop{0};
+    std::atomic<uint32_t> errors{0};
+    std::atomic<int> counting{0};          ///< 父进程通知进入计时窗口后置 1
+    std::atomic<uint64_t> wakeups{0};      ///< 计时窗口内被通知事件唤醒的次数
+    std::atomic<uint64_t> received_counted{0};
+    std::array<uint64_t, 2> counts{};  ///< 每条连接的接收计数
+    std::array<double, 2> io_cpu{};    ///< 每条连接的 IO 线程 CPU
+    std::vector<std::thread> io_threads;
+    for (int i = 0; i < nconn; ++i)
+    {
+        io_threads.emplace_back([&, i]() {
+            PinToCpu(cons_io_cpu + 2 * i);
+            shm::Reactor io_reactor;      // 每个连接的 IO 线程独占一个 Reactor
+            peers[i].Attach(io_reactor);  // 注册对端通知 eventfd 与握手 socket（发现对端退出）
+            shm::Channel stop_channel;
+            stop_channel.SetFd(stop_fd);
+            stop_channel.EnableReading();
+            stop_channel.Attach(io_reactor);
+            std::array<MessageView, 256> views{};
+            uint32_t expected    = 0;
+            const uint64_t cpu0  = acceptance_bench::ThreadCpuTimeNs();
+            const uint64_t wall0 = NowNs();
+            for (;;)
+            {
+                std::size_t n       = 0;
+                const auto received = peers[i].TryReceiveBatch(views.data(), views.size(), &n);
+                if (received == ErrorCode::kOk)
+                {
+                    // TryReceiveBatch 返回前已经 CommitRead：发送端可以立刻复用刚释放
+                    // 的环空间。因此这里只校验提交前就解析进 MessageView 的帧头字段
+                    // （长度与序号），不在返回后解引用 payload —— 借用视图只保证到
+                    // 下一次 TryReceive 之前，payload 可能已被下一条消息覆盖。
+                    for (std::size_t j = 0; j < n; ++j)
+                    {
+                        if (views[j].bytes.size != payload || views[j].sequence != expected)
+                            errors.fetch_add(1, std::memory_order_relaxed);
+                        ++expected;
+                    }
+                    counts[i] += n;
+                    if (counting.load(std::memory_order_relaxed))
+                        received_counted.fetch_add(n, std::memory_order_relaxed);
+                    continue;
+                }
+                if (received == ErrorCode::kWouldBlock)
+                {
+                    // 环空：睡眠等待对端写入通知 eventfd，不再 busy 轮询。
+                    // Reactor::Wait 同时监听停止 fd 与对端 socket（发现对端退出）。
+                    if (stop.load(std::memory_order_relaxed))
+                        break;
+                    if (io_reactor.Wait(-1) != ErrorCode::kOk)
+                    {
+                        errors.fetch_add(1, std::memory_order_relaxed);
+                        break;
+                    }
+                    if (stop_channel.ReadReady() || stop.load(std::memory_order_relaxed))
+                        break;
+                    if (counting.load(std::memory_order_relaxed))
+                        wakeups.fetch_add(1, std::memory_order_relaxed);
+                    continue;
+                }
+                // 对端关闭或链路错误：记录后退出，不让整个进程卡死
+                errors.fetch_add(1, std::memory_order_relaxed);
+                break;
+            }
+            // 必须在 io_reactor 析构前注销，否则连接里的 Channel 会留下悬空 Reactor 指针。
+            peers[i].Detach();
+            stop_channel.Detach();
+            const double wall = static_cast<double>(NowNs() - wall0) / 1e9;
+            io_cpu[i] =
+                wall > 0.0 ? static_cast<double>(acceptance_bench::ThreadCpuTimeNs() - cpu0) / 1e9 / wall * 100.0 : 0.0;
+            });
+    }
+
+    ::alarm(0);  // 连接与握手已完成，之后由父进程的 stop 命令结束
+    const auto wake_and_join = [&]() {
+        stop.store(1, std::memory_order_relaxed);
+        const uint64_t one = 1;
+        (void)::write(stop_fd, &one, sizeof(one));  // 唤醒阻塞在 Reactor::Wait 的 IO 线程
+        for (auto& thread : io_threads)
+            thread.join();
+    };
+    const char ready = 2;
+    if (!WriteFull(ctrl_fd, &ready, 1))
+    {
+        wake_and_join();
+        ::close(stop_fd);
+        return 1;
+    }
+
+    char cmd             = 0;
+    bool commanded       = false;
+    for (;;)
+    {
+        // 父进程退出时读到 EOF，同样结束。cmd=2 表示进入计时窗口，开始统计唤醒次数。
+        commanded = ReadFull(ctrl_fd, &cmd, 1);
+        if (!commanded)
+            break;
+        if (cmd == 2)
+        {
+            counting.store(1, std::memory_order_relaxed);
+            continue;
+        }
+        break;
+    }
+    wake_and_join();
+    ::close(stop_fd);
+
+    Report report{};
+    report.received          = counts[0] + (nconn > 1 ? counts[1] : 0);
+    report.received_counted  = received_counted.load(std::memory_order_relaxed);
+    report.wakeups           = wakeups.load(std::memory_order_relaxed);
+    report.errors            = errors.load(std::memory_order_relaxed);
+    report.io_cpu_pct        = io_cpu[0];
+    report.io_cpu_pct2       = nconn > 1 ? io_cpu[1] : 0.0;
+    if (commanded)
+        (void)WriteFull(ctrl_fd, &report, sizeof(report));
+    acceptor.Close();
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    const int prod_biz          = argc > 1 ? std::atoi(argv[1]) : 1;
+    const int io_threads        = argc > 2 ? std::atoi(argv[2]) : 1;
+    const std::size_t payload   = argc > 3 ? std::strtoul(argv[3], nullptr, 10) : 256 * 1024;
+    const int batch             = argc > 4 ? std::atoi(argv[4]) : 16;
+    const double seconds        = argc > 5 ? std::atof(argv[5]) : 3.0;
+    const int prod_biz_cpu      = argc > 6 ? std::atoi(argv[6]) : 10;
+    const int prod_io_cpu       = argc > 7 ? std::atoi(argv[7]) : 14;
+    const int cons_io_cpu       = argc > 8 ? std::atoi(argv[8]) : 26;
+    const uint64_t prod_work_ns = argc > 10 ? std::strtoull(argv[10], nullptr, 10) : 0;
+    const double biz_cpu_target = argc > 12 ? std::atof(argv[12]) : 0.0;
+    const int mode = argc > 13 ? std::atoi(argv[13]) : 0;  // 0=拷贝路径，1=零拷贝队列
+    // 本基准固定为 1 个业务线程 + 1 个 IO 线程 + 1 条连接
+
+    char default_path[108];
+    std::snprintf(default_path, sizeof(default_path), "/tmp/shm-bench-pool-%d.socket", static_cast<int>(::getpid()));
+    const char* path = argc > 11 ? argv[11] : default_path;
+
+    if (prod_biz != 1 || io_threads < 1 || io_threads > 2 || batch < 1 || batch > 4096 || seconds <= 0.0 ||
+        payload == 0 || payload > shm::DefaultRingChannel::kMaxWriteSize - sizeof(shm::MsgHeader) ||
+        biz_cpu_target < 0.0 || biz_cpu_target > 100.0 || mode < 0 || mode > 1 || (mode == 0 && io_threads != 1))
+    {
+        std::fprintf(stderr, "参数非法：业务线程必须为 1；零拷贝队列模式支持 1 或 2 个 IO 线程；"
+                            "需要 1 <= batch <= 4096，payload <= %zu（另加 8 字节帧头）\n",
+                     shm::DefaultRingChannel::kMaxWriteSize - sizeof(shm::MsgHeader));
+        return 1;
+    }
+    ::signal(SIGPIPE, SIG_IGN);
+
+    int ctrl[2];
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, ctrl) < 0)
+    {
+        std::perror("socketpair(ctrl)");
+        return 1;
+    }
+
+    const pid_t pid = ::fork();
+    if (pid < 0)
+    {
+        std::perror("fork");
+        return 1;
+    }
+    if (pid == 0)
+    {
+        ::close(ctrl[0]);
+        std::_Exit(RunReceiver(path, ctrl[1], cons_io_cpu, static_cast<uint32_t>(payload), io_threads));
+    }
+    ::close(ctrl[1]);
+    const auto abort_child = [&]() {
+        ::kill(pid, SIGKILL);
+        ::waitpid(pid, nullptr, 0);
+        ::unlink(path);  // 接收进程被异常终止时清理它创建的监听路径
+    };
+
+    // 等接收进程监听就绪后再连接，避免 Connect 撞上尚未创建的路径
+    char byte = 0;
+    if (!ReadFull(ctrl[0], &byte, 1) || byte != 1)
+    {
+        std::fprintf(stderr, "接收进程未能监听 %s\n", path);
+        abort_child();
+        return 1;
+    }
+
+    // ---- 发送端握手：每个 IO 线程一条连接，Reactor 驱动 Progress 完成交换 ----
+    std::array<shm::Reactor, 2> reactors;
+    std::array<Connection, 2> peers;
+    for (int i = 0; i < io_threads; ++i)
+    {
+        const auto connect_ec = peers[i].Connect(shm::Endpoint(path));
+        if (connect_ec != ErrorCode::kOk)
+        {
+            std::fprintf(stderr, "connect %s: %s\n", path, shm::ErrorCodeName(connect_ec));
+            abort_child();
+            return 1;
+        }
+        peers[i].Attach(reactors[i]);
+        if (!PumpHandshake(peers[i], reactors[i], "sender"))
+        {
+            abort_child();
+            return 1;
+        }
+        peers[i].Detach();  // 之后由 IO 线程独占连接，只发送，不再经过 Reactor
+    }
+    if (!ReadFull(ctrl[0], &byte, 1) || byte != 2)
+    {
+        std::fprintf(stderr, "接收进程未就绪\n");
+        abort_child();
+        return 1;
+    }
+
+    // ---- 发送端资源：每条消息由业务线程分配 Item（内含 payload 缓冲区），
+    //      以 unique_ptr 入队；IO 线程发送完成后 Item 析构即释放缓冲区 ----
+    const auto msg_len = static_cast<uint32_t>(payload);
+    // ConcurrentQueue 本身无界，用全局在途上限防止业务线程远快于 IO 线程时吃光内存
+    const std::size_t max_inflight = std::max<std::size_t>(16, (256u << 20) / payload);
+    std::atomic<std::size_t> inflight{0};
+
+    moodycamel::ConcurrentQueue<std::unique_ptr<Item>> queue(4096, 1, 0);
+    std::atomic<int> stop{0}, measuring{0};
+    std::atomic<int> converged{0};  // 单业务线程的 CPU 调速是否已收敛
+    std::atomic<uint32_t> protocol_errors{0};
+    uint64_t biz_total_count = 0;
+    double biz_cpu            = 0.0;
+    std::array<uint64_t, 2> io_total_count{};
+    std::array<double, 2> io_cpu{};
+    std::vector<std::thread> io_thread_vec;
+
+    // ---- 发送端 IO 线程（拷贝模式）：出队 → 批量 TrySendMessages → 销毁 Item ----
+    if (mode == 0)
+    {
+        io_thread_vec.emplace_back([&]() {
+            PinToCpu(prod_io_cpu);
+            moodycamel::ConsumerToken token(queue);
+            std::vector<std::unique_ptr<Item>> pending;
+            pending.reserve(static_cast<std::size_t>(batch));
+            std::vector<shm::ConstBuffer> buffers;
+            buffers.reserve(static_cast<std::size_t>(batch));
+            uint64_t count = 0;
+            bool based     = false;
+            uint64_t cpu0  = 0;
+            uint64_t wall0 = 0;
+            for (;;)
+            {
+                if (!based && measuring.load(std::memory_order_relaxed))
+                {
+                    based = true;  // 同样只统计计时窗口内的 CPU
+                    cpu0  = acceptance_bench::ThreadCpuTimeNs();
+                    wall0 = NowNs();
+                }
+                while (pending.size() < static_cast<std::size_t>(batch))
+                {
+                    std::unique_ptr<Item> item;
+                    if (!queue.try_dequeue(token, item))
+                        break;
+                    pending.push_back(std::move(item));
+                }
+                if (pending.empty())
+                {
+                    if (stop.load(std::memory_order_relaxed))
+                        break;
+                    continue;
+                }
+                buffers.clear();
+                for (const auto& item : pending)
+                    buffers.push_back(shm::ConstBuffer{item->data.get(), item->len});
+                std::size_t committed = 0;
+                const auto ec         = peers[0].TrySendMessages(buffers.data(), buffers.size(), &committed);
+                if (ec != ErrorCode::kOk && ec != ErrorCode::kWouldBlock)
+                {
+                    protocol_errors.fetch_add(1, std::memory_order_relaxed);
+                    stop.store(1, std::memory_order_relaxed);  // 链路已断，尽早收工
+                    break;
+                }
+                // 已提交的消息已拷进环里，销毁 Item 释放 payload 缓冲区
+                pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(committed));
+                inflight.fetch_sub(committed, std::memory_order_release);
+                if (measuring.load(std::memory_order_relaxed))
+                    count += committed;
+                io_total_count[0] = count;
+                // kWouldBlock：环满，保留未提交部分下一轮重试
+            }
+            const double wall = based ? static_cast<double>(NowNs() - wall0) / 1e9 : 0.0;
+            io_cpu[0] =
+                wall > 0.0 ? static_cast<double>(acceptance_bench::ThreadCpuTimeNs() - cpu0) / 1e9 / wall * 100.0 : 0.0;
+            io_total_count[0] = count;
+        });
+    }
+
+    // ---- 发送端业务线程：分配 Item → 写入 payload → 智能指针入队 ----
+    std::thread biz_thread([&]() {
+        PinToCpu(prod_biz_cpu);
+        moodycamel::ProducerToken token(queue);
+        uint64_t seq = 0;
+        // 可选的 CPU 闭环调速器：把本业务线程的 CPU 利用率压到目标值（0 = 全速）
+        acceptance_bench::CpuGovernor governor(biz_cpu_target > 0.0 ? biz_cpu_target / 100.0 - 0.02 : 0.0,
+                                               biz_cpu_target > 0.0 ? biz_cpu_target / 100.0 + 0.02 : 0.0, true);
+        bool reported  = false;
+        bool based     = false;
+        uint64_t cpu0  = 0;
+        uint64_t wall0 = 0;
+        while (!stop.load(std::memory_order_relaxed))
+        {
+            if (!based && measuring.load(std::memory_order_relaxed))
+            {
+                // 只统计计时窗口内的 CPU，避免预热与调速阶段抬高利用率
+                based = true;
+                cpu0  = acceptance_bench::ThreadCpuTimeNs();
+                wall0 = NowNs();
+            }
+            // 等在途消息数回落：IO 线程发送完成后才归还名额，防止无界队列吃光内存
+            while (inflight.load(std::memory_order_acquire) >= max_inflight)
+            {
+                if (stop.load(std::memory_order_relaxed))
+                    break;
+                std::this_thread::yield();
+            }
+            if (stop.load(std::memory_order_relaxed))
+                break;
+            // 零拷贝路径只创建逻辑 Item，payload 由 IO 线程 SerializeTo 直接写进环；
+            // 拷贝路径才在这里分配并填充 payload 缓冲区。
+            auto item = std::unique_ptr<Item>(new (std::nothrow) Item{});
+            if (!item)
+            {
+                protocol_errors.fetch_add(1, std::memory_order_relaxed);
+                stop.store(1, std::memory_order_relaxed);
+                break;
+            }
+            if (mode == 0)
+            {
+                item->data.reset(new (std::nothrow) char[msg_len]);
+                if (!item->data)
+                {
+                    protocol_errors.fetch_add(1, std::memory_order_relaxed);
+                    stop.store(1, std::memory_order_relaxed);
+                    break;
+                }
+                FillPayload(item->data.get(), seq, msg_len);
+            }
+            item->seq = seq;
+            item->len = msg_len;
+            Burn(prod_work_ns);  // 生产一条消息的业务开销
+            inflight.fetch_add(1, std::memory_order_acq_rel);
+            if (!queue.enqueue(token, std::move(item)))
+            {
+                inflight.fetch_sub(1, std::memory_order_release);
+                protocol_errors.fetch_add(1, std::memory_order_relaxed);
+                break;
+            }
+            ++seq;
+            biz_total_count = seq;
+            if (biz_cpu_target > 0.0)
+            {
+                if (!reported && governor.converged())
+                {
+                    reported = true;
+                    converged.store(1, std::memory_order_relaxed);
+                }
+                const uint64_t idle = governor.OnBatch();
+                if (idle)
+                    acceptance_bench::SleepNs(idle);
+            }
+        }
+        biz_total_count = seq;
+        const double wall = based ? static_cast<double>(NowNs() - wall0) / 1e9 : 0.0;
+        biz_cpu =
+            wall > 0.0 ? static_cast<double>(acceptance_bench::ThreadCpuTimeNs() - cpu0) / 1e9 / wall * 100.0 : 0.0;
+    });
+
+    // ---- 零拷贝队列模式：业务线程写 Item → 无锁队列 → IO 线程批量出队 →
+    //      ReserveSend 直接写入环内预留空间 → CommitSend。业务线程不写环，
+    //      环操作与通知全部由 IO 线程承担；payload 只在 IO 线程里从 Item 拷进环一次。
+    if (mode == 1)
+    {
+        for (int i = 0; i < io_threads; ++i)
+        {
+            io_thread_vec.emplace_back([&, i]() {
+                PinToCpu(prod_io_cpu + 2 * i);
+                moodycamel::ConsumerToken token(queue);
+                std::vector<std::unique_ptr<Item>> pending;
+                pending.reserve(static_cast<std::size_t>(batch));
+                uint64_t count = 0;
+                bool based     = false;
+                uint64_t cpu0  = 0;
+                uint64_t wall0 = 0;
+                for (;;)
+                {
+                    if (!based && measuring.load(std::memory_order_relaxed))
+                    {
+                        based = true;  // 同样只统计计时窗口内的 CPU
+                        cpu0  = acceptance_bench::ThreadCpuTimeNs();
+                        wall0 = NowNs();
+                    }
+                    // 批量出队：一次最多取 batch 条消息
+                    while (pending.size() < static_cast<std::size_t>(batch))
+                    {
+                        std::unique_ptr<Item> item;
+                        if (!queue.try_dequeue(token, item))
+                            break;
+                        pending.push_back(std::move(item));
+                    }
+                    if (pending.empty())
+                    {
+                        if (stop.load(std::memory_order_relaxed))
+                            break;
+                        continue;
+                    }
+                    std::size_t done = 0;
+                    for (; done < pending.size(); ++done)
+                    {
+                        const Item& item = *pending[done];
+                        shm::MutableBuffer buffer{};
+                        auto ec = peers[i].ReserveSend(item.len, &buffer);
+                        if (ec == ErrorCode::kWouldBlock)
+                            break;  // 环满：保留剩余描述符，下一轮重试
+                        if (ec != ErrorCode::kOk)
+                        {
+                            protocol_errors.fetch_add(1, std::memory_order_relaxed);
+                            stop.store(1, std::memory_order_relaxed);
+                            break;
+                        }
+                        // 零拷贝序列化：Item 直接把 payload 写进环内预留空间，不再经过中间缓冲区
+                        item.SerializeTo(static_cast<char*>(buffer.data));
+                        ec = peers[i].CommitSend(false);  // 只发布，不逐条通知；整批写完再统一唤醒
+                        if (ec != ErrorCode::kOk)
+                        {
+                            protocol_errors.fetch_add(1, std::memory_order_relaxed);
+                            stop.store(1, std::memory_order_relaxed);
+                            break;
+                        }
+                    }
+                    if (done > 0)
+                    {
+                        // 本批已全部写入环，只在这里唤醒对端一次
+                        const auto notified = peers[i].NotifyPeer();
+                        if (notified != ErrorCode::kOk)
+                        {
+                            protocol_errors.fetch_add(1, std::memory_order_relaxed);
+                            stop.store(1, std::memory_order_relaxed);
+                        }
+                        pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(done));
+                        inflight.fetch_sub(done, std::memory_order_release);
+                        if (measuring.load(std::memory_order_relaxed))
+                            count += done;
+                        io_total_count[i] = count;
+                    }
+                    if (stop.load(std::memory_order_relaxed))
+                        break;
+                    // kWouldBlock：环满，保留未提交部分下一轮重试
+                }
+                const double wall = based ? static_cast<double>(NowNs() - wall0) / 1e9 : 0.0;
+                io_cpu[i] =
+                    wall > 0.0 ? static_cast<double>(acceptance_bench::ThreadCpuTimeNs() - cpu0) / 1e9 / wall * 100.0 : 0.0;
+                io_total_count[i] = count;
+            });
+        }
+    }
+
+    // 先让管线填满、业务线程的 CPU 调速收敛，再开始计时；计时窗口内发送的消息才计入吞吐
+    if (biz_cpu_target > 0.0)
+    {
+        const uint64_t converge_deadline = NowNs() + 5000000000ULL;
+        while (converged.load(std::memory_order_relaxed) < 1 && NowNs() < converge_deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    else
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+    // 先通知接收端开始统计唤醒次数，再记下发送端 write 系统调用基线。
+    const char start_cmd = 2;
+    if (!WriteFull(ctrl[0], &start_cmd, 1))
+    {
+        std::fprintf(stderr, "接收进程异常退出\n");
+        abort_child();
+        return 1;
+    }
+    measuring.store(1, std::memory_order_relaxed);
+    const uint64_t writes_begin = ReadWriteSyscalls();
+    const uint64_t start    = NowNs();
+    const uint64_t deadline = start + static_cast<uint64_t>(seconds * 1e9);
+    while (NowNs() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    measuring.store(0, std::memory_order_relaxed);
+    const uint64_t writes_end = ReadWriteSyscalls();
+    const uint64_t elapsed = NowNs() - start;
+    stop.store(1, std::memory_order_relaxed);
+    biz_thread.join();
+    for (auto& thread : io_thread_vec)
+        thread.join();
+    const uint64_t io_total = io_total_count[0] + (io_threads > 1 ? io_total_count[1] : 0);
+
+    const char cmd = 1;
+    Report report{};
+    if (!WriteFull(ctrl[0], &cmd, 1) || !ReadFull(ctrl[0], &report, sizeof(report)))
+    {
+        std::fprintf(stderr, "接收进程异常退出\n");
+        abort_child();
+        return 1;
+    }
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+
+    const double secs          = static_cast<double>(elapsed) / 1e9;
+    const uint64_t link_errors = protocol_errors.load(std::memory_order_relaxed) + report.errors;
+    const uint64_t notify_writes = writes_end > writes_begin ? writes_end - writes_begin : 0;
+
+    std::printf("模式=%s 写侧业务=%d IO=%d payload=%zu batch=%d work=%lluns ring=%zuKiB 连接=%d  %.3fs\n",
+                mode == 0 ? "拷贝路径" : "零拷贝队列", 1, io_threads, payload, batch,
+                static_cast<unsigned long long>(prod_work_ns), shm::DefaultRingChannel::Ring::kCapacity / 1024,
+                io_threads, secs);
+    std::printf("  生产 %llu 条，计时窗口内发送 %llu 条，接收端累计接收 %llu 条，链路错误 %llu\n",
+                static_cast<unsigned long long>(biz_total_count), static_cast<unsigned long long>(io_total),
+                static_cast<unsigned long long>(report.received), static_cast<unsigned long long>(link_errors));
+    std::printf("  发送端吞吐 %.2f GB/s（%.1f 万条/s）\n",
+                static_cast<double>(io_total) * static_cast<double>(payload) / secs / 1e9,
+                static_cast<double>(io_total) / secs / 1e4);
+    std::printf("  计时窗口内流量 %.2f GB（%llu 条 × %zu B）\n",
+                static_cast<double>(io_total) * static_cast<double>(payload) / 1e9,
+                static_cast<unsigned long long>(io_total), payload);
+    std::printf("  发送端唤醒对端 %llu 次（eventfd 写，%.0f 次/s）；接收端 Wait 唤醒 %llu 次"
+                "（计时窗口内收 %llu 条，平均每次 %.1f 条）\n",
+                static_cast<unsigned long long>(notify_writes),
+                static_cast<double>(notify_writes) / secs,
+                static_cast<unsigned long long>(report.wakeups),
+                static_cast<unsigned long long>(report.received_counted),
+                report.wakeups ? static_cast<double>(report.received_counted) / static_cast<double>(report.wakeups)
+                               : 0.0);
+    if (biz_cpu_target > 0.0)
+        std::printf("  业务线程 CPU 目标 %.0f%%\n", biz_cpu_target);
+    std::printf("  写侧业务线程 CPU %.1f%%；写侧 IO 线程 CPU %.1f%% / %.1f%%；读侧 IO 线程 CPU %.1f%% / %.1f%%\n",
+                biz_cpu, io_cpu[0], io_cpu[1], report.io_cpu_pct, report.io_cpu_pct2);
+    if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
+        std::fprintf(stderr, "接收进程退出码 %d\n", WEXITSTATUS(status));
+
+    return 0;
+}

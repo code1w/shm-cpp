@@ -1,24 +1,30 @@
 # shm-cpp
 
-基于共享内存的高性能进程间通信 (IPC) 库，使用无锁 SPSC 字节环形缓冲区实现零拷贝消息传递，支持 4MB 以内任意长度的变长消息。
+基于共享内存的高性能进程间通信 (IPC) 库，使用无锁 SPSC 字节环形缓冲区实现零拷贝消息传递，默认配置下支持 2MB 以内任意长度的变长消息。
 
 ## 特性
 
 - **无锁 SPSC 字节环形缓冲区** — 单生产者-单消费者，cache-line 对齐，原子操作保证内存序
-- **变长消息** — 支持 1 字节到 ~4MB 的任意长度消息，消息在环形缓冲区中紧凑排列，8 字节对齐
+- **变长消息** — 支持 1 字节到 ~2MB 的任意长度消息（默认配置），消息在环形缓冲区中紧凑排列，8 字节对齐
 - **无需命名共享内存文件** — 通过 `memfd_create` 创建匿名共享内存，无需应用创建 `/dev/shm` 文件或自行挂载 tmpfs；内核使用 shmem/tmpfs 后备机制
 - **fd 传递** — 利用 Unix domain socket 的 `SCM_RIGHTS` 在进程间交换 memfd 文件描述符
 - **双向通信** — 每个连接包含两个独立环形缓冲区，分别用于收发
 - **多客户端** — `Acceptor` 监听 Unix socket，每个被接受的 `Connection` 拥有独立的缓冲区对（backlog 默认 16）
-- **编译期可配置** — 环形缓冲区容量为模板参数（默认 8MB），支持编译期特化
+- **编译期可配置** — 环形缓冲区容量为模板参数（默认 4MB），支持编译期特化
 - **readiness 接口** — `Reactor` / `Acceptor` / `Connection`：Reactor 报告哪些 fd 就绪，调用方决定做什么；没有回调、没有事件循环、没有完成队列
 - **静态库 + 模板头文件** — 非模板实现编译进 `libshm_ipc.a`；`RingBuf<Capacity>` 等模板部分仍为纯头文件
 
 ## 原理文档
 
-[memfd_create 与 mmap：从内核对象到跨进程共享内存](docs/memfd_create_mmap.md) 深入解释内存文件、虚拟地址/物理页、跨进程引用、缺页、镜像映射和资源回收，并提供可运行的错误码示例。
+建议从 [文档地图](docs/README.md) 开始；它给出推荐阅读顺序，以及每篇文档能帮你建立什么知识。
+
+[memfd_create 与 mmap：建立跨进程共享内存](docs/memfd_create_mmap.md) 深入解释内存文件、虚拟地址/物理页、跨进程引用、缺页、镜像映射和资源回收，并提供可运行的错误码示例。
+
+[环容量调优与 CPU 缓存/TLB 分析报告](docs/ring_capacity_tuning.md) 基于 `bench_pool` 的 1–64 MiB 环容量扫描、包长/batch 扫描与 perf 计数器，解释为什么 2 MiB 是本机吞吐最优、4 MiB 是支持约 2 MiB 消息的最小容量，并给出通用选型规则。
 
 通道层与帧层的完整技术说明见 [RingChannel 技术文档](docs/ring_channel.md)；busy 轮询的代价与契约见 [shm_busy_poll.md](docs/shm_busy_poll.md)。
+
+RingBuf 的逐行实现、回绕与内存序见 [RingBuf 字节流实现详解](docs/ringbuf_byte_stream.md)；CPU 缓存行与伪共享见 [cpu_cache.md](docs/cpu_cache.md)。
 
 ## 异步控制面与批量数据面
 
@@ -125,39 +131,41 @@ shm-cpp/
 
 ### 共享内存布局
 
-每个环形缓冲区在共享内存中的布局（默认 Capacity = 8MB）：
+每个环形缓冲区在共享内存中的布局（默认 Capacity = 4MB）：
 
 ```
 偏移量    内容
 ──────────────────────────────────────────────
-0x000     RingHeader (128 字节，cache-line 对齐)
+0x000     RingHeader (192 字节，3 条 cache-line)
             ├─ write_pos (atomic u64)       写入字节偏移（单调递增）
             ├─ _pad1[56]                    cache-line 隔离
             ├─ read_pos  (atomic u64)       读取字节偏移（单调递增）
-            └─ _pad2[56]
+            ├─ _pad2[56]
+            ├─ reader_wait (atomic u32)     读端等待状态
+            └─ _pad3[60]
 
-0x080     数据区 (Capacity 字节的连续字节环形缓冲区)
+0x1000    数据区 (Capacity 字节的连续字节环形缓冲区)
             消息在数据区中紧凑排列，按 8 字节对齐：
 
             ┌──────────┬──────────┬─────────────────────┬───────┐
             │ len (u32)│ seq (u32)│ payload (len 字节)  │ pad   │
-            │ 数据长度  │ 序列号   │ 变长载荷 (0~4MB)     │ 对齐  │
+            │ 数据长度  │ 序列号   │ 变长载荷 (0~2MB)     │ 对齐  │
             └──────────┴──────────┴─────────────────────┴───────┘
 
             当数据区尾部空间不足以容纳完整消息帧时，写入哨兵
             (len = UINT32_MAX) 标记"跳转到数据区起始位置"。
 ```
 
-默认配置下 (`Capacity = 8MB`)：
-- 每个环形缓冲区共享内存大小：`sizeof(RingHeader) + Capacity` = 8,388,736 字节
-- 单条消息最大载荷：`Capacity / 2 - 8` = 4,194,296 字节 (~4MB)
-- 每个双向通道使用 2 个环形缓冲区 = ~16MB 共享内存
+默认配置下 (`Capacity = 4MB`)：
+- 每个环形缓冲区共享内存大小：`kRingDataOffset + Capacity` = 4,198,400 字节
+- 单条消息最大载荷：`Capacity / 2 - 8` = 2,097,144 字节 (~2MB)
+- 每个双向通道使用 2 个环形缓冲区 = ~8MB 共享内存
 
 ### 核心组件
 
 | 组件 | 头文件 | 说明 |
 |------|--------|------|
-| `RingBuf<Capacity>` | `ringbuf.h` | 无锁字节环形缓冲区，Capacity 为数据区大小（2 的幂，默认 8MB） |
+| `RingBuf<Capacity>` | `ringbuf.h` | 无锁字节环形缓冲区，Capacity 为数据区大小（2 的幂，默认 4MB） |
 | `RingChannel<Capacity>` | `ring_channel.h` | 封装一对 RingBuf + memfd 创建 + fd 交换握手 |
 | `Channel` / `Reactor` / `Acceptor` / `Connection` | `channel.h` / `reactor.h` 等 | readiness 控制面：poll 驱动的就绪分发、非阻塞握手、批量收割与批量发布 |
 | `UniqueFd` | `common.h` | RAII 文件描述符 |
@@ -264,7 +272,7 @@ if (peer.TryReceive(&view) == shm::ErrorCode::kOk)
 ```cpp
 #include <shm_ipc/ringbuf.h>
 
-// 默认 8MB 容量
+// 默认 4MB 容量
 using Ring = shm::RingBuf<>;
 
 void *shm = /* mmap 得到的共享内存指针，大小 >= Ring::kShmSize */;
@@ -273,8 +281,8 @@ Ring::init(shm);
 // 写入变长消息
 Ring::try_write(shm, "hello", 6, /*seq=*/1);
 
-// 写入大消息（最大 Ring::max_msg_size ≈ 4MB）
-std::vector<char> big_data(4 * 1024 * 1024, 'X');
+// 写入大消息（默认配置下最大 Ring::max_msg_size ≈ 2MB）
+std::vector<char> big_data(2 * 1024 * 1024, 'X');
 Ring::try_write(shm, big_data.data(), big_data.size(), /*seq=*/2);
 
 // 读取
@@ -287,7 +295,7 @@ Ring::try_read(shm, buf.get(), &len, &seq);
 
 | 决策 | 理由 |
 |------|------|
-| 字节环形缓冲区而非固定槽位 | 支持 1B~4MB 变长消息，小消息不浪费空间，大消息不需要分片 |
+| 字节环形缓冲区而非固定槽位 | 默认配置支持 1B~2MB 变长消息，小消息不浪费空间，大消息不需要分片 |
 | 8 字节对齐 + 哨兵换行 | 保证 `MsgHeader` 始终可原子读写，哨兵标记让读端跳过尾部碎片，避免消息跨缓冲区边界 |
 | 单消息上限 = Capacity/2 | 保证写入时无论物理偏移在何处，要么能直接写入，要么写哨兵后从头写入一定有足够空间 |
 | SPSC 而非 MPMC | 每个连接方向只有一个生产者和一个消费者，SPSC 不需要 CAS 循环，延迟更低 |

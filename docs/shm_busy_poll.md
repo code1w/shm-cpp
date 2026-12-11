@@ -1,5 +1,11 @@
 # SHM 忙轮询接收模式
 
+> 一句话：busy 模式让读方持续轮询环，不再睡眠等待 eventfd；延迟更低，
+> 但读方会占满一个核。
+>
+> 读完你能得到什么：知道 busy 模式如何开启、它与 eventfd 模式的行为差异，
+> 以及它的 CPU 代价和适用边界。
+
 默认接收方式是 eventfd 通知：读方读空后经 `RingChannel::PrepareWait` 声明睡眠，写方仅在发现读方等待时写一次 eventfd。`Connection` 可以把接收切换为忙轮询，必须在首次收发之前开启：
 
 ```cpp

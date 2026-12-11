@@ -194,6 +194,19 @@ class Connection : public detail::NonCopyable
                 channel_.CommitRead(offset);
             // 未达批量上限且环已取空时进入下一轮，由 ArmWait 分支收尾。
         }
+        // 因装满调用方数组而退出时不会经过上面的 ArmWait 分支，reader_wait 会停在
+        // kReaderAwake；此时若环已被取空、调用方直接去 poll，写方后续发布会因为
+        // "读方醒着"而不写 eventfd，唤醒就永久丢失了。所以这里补一次复查：环确实
+        // 空了才声明等待，还有数据则什么都不做（调用方处理完还会再来）。
+        if (delivered == max && !busy_polling_)
+        {
+            const uint64_t seen        = channel_.WritePos();
+            const void* first          = nullptr;
+            const void* second         = nullptr;
+            uint32_t first_size = 0, second_size = 0;
+            if (channel_.Peek(&first, &first_size, &second, &second_size))
+                (void)ArmWait(seen);
+        }
         if (count)
             *count = delivered;
         return delivered ? ErrorCode::kOk : ErrorCode::kWouldBlock;
@@ -245,8 +258,10 @@ class Connection : public detail::NonCopyable
         return ErrorCode::kOk;
     }
     /// @brief 提交 ReserveSend 的预留并发布；未预留时返回 kInvalidArgument
+    /// @param notify 发布后是否写通知 eventfd。批量发布时可对每帧传 false，
+    ///               整批写完后调用 NotifyPeer() 统一唤醒，摊薄通知开销
     [[nodiscard]]
-    ErrorCode CommitSend() noexcept
+    ErrorCode CommitSend(bool notify = true) noexcept
     {
         if (!send_reserved_)
             return ErrorCode::kInvalidArgument;
@@ -254,6 +269,17 @@ class Connection : public detail::NonCopyable
         send_reserved_ = false;
         send_batch_.Flush();
         ++sequence_;
+        if (!notify)
+            return ErrorCode::kOk;
+        return NotifyPeer();
+    }
+    /// @brief 唤醒对端：一次发布多帧后调用一次（配合 CommitSend(false)）
+    ///
+    /// 逐帧 CommitSend(false) 只推进 write_pos；整批写完后调用本函数写一次通知
+    /// eventfd。对端醒着时仍按 reader_wait 状态跳过，不会多写。
+    [[nodiscard]]
+    ErrorCode NotifyPeer() noexcept
+    {
         const auto notified = Access::Notify(channel_);
         if (notified != ErrorCode::kOk)
             Close(notified);
@@ -327,11 +353,11 @@ class Connection : public detail::NonCopyable
                              bool connect_pending = false) noexcept;
     void ProgressHandshake() noexcept;
 
-    using Access = detail::ChannelAccess<8 * 1024 * 1024>;
+    using Access = detail::ChannelAccess<SHM_IPC_RING_CAPACITY>;
     using Writer = typename Access::Writer;
 
     /// @brief 单条消息的最大长度（不含帧头）
-    static constexpr uint32_t kMaxMessageSize = 8 * 1024 * 1024 - sizeof(MsgHeader);
+    static constexpr uint32_t kMaxMessageSize = SHM_IPC_RING_CAPACITY - sizeof(MsgHeader);
     /// @brief ReserveSend 可预留的最大 payload 长度（受环的单次写入上限约束）
     static constexpr std::size_t kMaxPayloadSize = DefaultRingChannel::kMaxWriteSize - sizeof(MsgHeader);
 

@@ -1,4 +1,12 @@
-# memfd_create 与 mmap：两个进程如何共享同一份内存
+# memfd_create 与 mmap：建立跨进程共享内存
+
+> 一句话：`memfd_create` 提供一个可被多个进程引用的内存对象，`mmap(MAP_SHARED)`
+> 让每个进程获得自己的访问地址，`SCM_RIGHTS` 负责把对象引用交给对端。
+>
+> 读完你能得到什么：
+> - 说清 `memfd_create`、`ftruncate`、`mmap`、`SCM_RIGHTS` 各自解决什么问题；
+> - 理解“共享的是同一份对象，不是同一个虚拟地址”；
+> - 知道共享内存只解决访问，可靠传消息还需要位置发布协议。
 
 假设进程 A 要把消息交给进程 B。使用 socket 时，A 把消息交给内核，B 再从内核读取。我们希望消息留在一块内存里，A 写进去，B 就能直接读取，减少消息数据的中转。
 
@@ -6,11 +14,16 @@
 
 所以，共享内存需要解决两个问题：**让两个进程引用同一份数据，再让它们各自获得访问这份数据的地址。** Linux 的 `memfd_create` 和 `mmap` 分别承担这两件事。下面沿着一条消息从 A 到 B 的过程解释它们如何配合。
 
-## 1. 数据不能只属于 A，该放在哪里？
+## 1. 用 memfd_create 创建可共享的内存对象
 
 首先，A 调用 `memfd_create`，请内核创建一个内存文件，并得到一个文件描述符 fd。
 
 这里的“文件”可以理解为**由内核管理、按字节偏移访问的一份数据**。它没有普通文件路径，也不需要在磁盘上创建文件，却能像文件一样设置长度、传递引用和建立映射。选择这种对象，是因为它可以被多个进程共同引用，不局限于 A 的私有内存。
+
+与 POSIX 共享内存 `shm_open` 相比，`memfd_create` 不需要文件路径：没有
+`/dev/shm/xxx` 这样的命名冲突，也不需要 `shm_unlink`。跨进程共享靠 `SCM_RIGHTS`
+传递 fd，而不是靠路径名；代价是必须先有一个能传递 fd 的通道（本仓库使用 Unix
+domain socket）。
 
 fd 是 A 访问这个对象的句柄，不是数据地址。此时我们只是有了一个可共享的对象，还没有可用的缓冲区：新建 memfd 的长度为 0。
 
@@ -18,7 +31,7 @@ fd 是 A 访问这个对象的句柄，不是数据地址。此时我们只是�
 
 到这里，**共享数据有了归属和大小，但 A 还不能通过指针访问它。**
 
-## 2. A 怎样把这个对象当作内存来读写？
+## 2. 用 mmap 把 memfd 映射到本进程
 
 A 对这个 fd 调用 `mmap`，要求把文件内容映射到自己的虚拟地址空间，并选择可读写权限和 `MAP_SHARED`。
 
@@ -26,11 +39,11 @@ A 对这个 fd 调用 `mmap`，要求把文件内容映射到自己的虚拟地�
 
 这一步不是把文件复制到 A 的私有缓冲区，而是建立“**A 的这段虚拟地址对应文件的这段内容**”的关系。访问时，内核和硬件通过页表把虚拟地址连接到承载文件内容的内存页；首次访问可能需要内核分配或找到相应页，之后正常读写就是普通的内存访问。
 
-为什么要指定 `MAP_SHARED`？因为我们希望写入修改的是共同的数据。若使用 `MAP_PRIVATE`，写入会通过写时复制形成私有修改，无法作为这里的双向可写共享区。
+这里必须指定 `MAP_SHARED`：我们希望写入修改的是共同的数据。若使用 `MAP_PRIVATE`，写入会通过写时复制形成私有修改，无法作为这里的双向可写共享区。
 
-现在 A 已经可以通过指针写数据了。接下来缺的是：**B 如何找到同一个对象？**
+现在 A 已经可以通过指针写数据了。接下来要让 B 找到同一个对象。
 
-## 3. B 怎样取得同一份数据，而不是另建一份？
+## 3. 用 SCM_RIGHTS 让对端取得同一对象
 
 B 不能再调用一次同名的 `memfd_create`：名称只是调试标识，两次创建得到的是两个独立对象。B 也不能直接使用 A 发来的 fd 数字，因为 fd 是各自进程内部的编号。
 
@@ -50,7 +63,7 @@ flowchart LR
 
 到此，共享内存已经建立。socket 在这里负责把共享对象的引用交给另一端；映射建立后，消息字节可以通过共享区直接读写。
 
-## 4. 能读到同一份数据，是否就能可靠地传消息？
+## 4. 共享内存之上的消息协议
 
 还不能。假设 A 正在写一条消息，B 此时读取，可能读到尚未写完的内容。共享内存只解决“数据在哪里、如何访问”，还需要协议解决“什么时候可以读、什么时候可以覆盖”。
 
@@ -64,7 +77,7 @@ flowchart LR
 
 如果 B 正在睡眠，还需要通知它起来检查共享区。本仓库可以用 eventfd 唤醒，也可以在 busy 模式下轮询。**通知告诉 B 去检查，写入位置告诉 B 哪些数据已经可读。**
 
-## 5. 本仓库如何把这些步骤组合成一条连接？
+## 5. 一条连接的建立过程
 
 一条连接需要请求和回复两个方向，因此使用两个独立的 memfd：一个用于 client → server，另一个用于 server → client。每一端创建自己的写环，并把它的 fd 交给对端作为读环。
 
@@ -93,11 +106,93 @@ flowchart LR
 
 第二圈只是同一份数据的另一个地址视图，不增加环容量，也不复制数据。镜像映射是建立共享之后的访问优化；即使某一端退化为普通映射，双方仍然共享同一份数据。
 
-## 6. 通信结束后，这份内存由谁释放？
+## 6. 资源释放
 
 fd 和映射是对共享对象的两种引用。`close(fd)` 释放文件描述符，`munmap` 解除当前进程的地址映射。成功映射后，即使关闭 fd，已有映射仍然可以使用，因为映射本身保留了对象引用。
 
 一端退出或解除映射，不会撤销另一端仍在使用的映射。等所有 fd、映射及其他内核引用都释放后，内核才能回收这个 memfd 及其数据，不需要额外删除一个文件路径。socket 断开也不会自动解除共享映射，库的连接清理负责释放这些资源。
+
+## 7. 本项目的实现要点
+
+### 7.1 CreateMemfd：创建与封印
+
+```cpp
+// common.h
+[[nodiscard]]
+inline ErrorCode CreateMemfd(const char *name, std::size_t size,
+                             UniqueFd *out, int *sys_errno = nullptr) noexcept
+{
+    // 直接通过 syscall 调用，兼容不提供 memfd_create 包装的旧 glibc
+    int fd = syscall(__NR_memfd_create, name, MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0 && errno == EINVAL)   // 旧内核不认识 MFD_ALLOW_SEALING
+        fd = syscall(__NR_memfd_create, name, MFD_CLOEXEC);
+    if (fd < 0)
+        return ErrnoToErrorCode(errno);
+
+    if (::ftruncate(fd, size) < 0)
+    {
+        ::close(fd);                  // 失败路径不泄露 fd
+        return ErrnoToErrorCode(errno);
+    }
+    // 封印尺寸：之后任何持有者都无法 ftruncate 改变大小
+    (void)::fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW);
+    *out = UniqueFd{fd};
+    return ErrorCode::kOk;
+}
+```
+
+四个要点：
+
+1. 直接使用 `syscall(__NR_memfd_create)`，不依赖 glibc 2.27+ 的包装函数。
+2. `name` 只用于调试，会出现在 `/proc/<pid>/fd/` 的符号链接中（如 `memfd:cpeer`）。
+3. `MFD_CLOEXEC` 只影响本进程 `exec` 时是否继承 fd，不影响 `SCM_RIGHTS` 传递给
+   其他进程；`MFD_ALLOW_SEALING` 允许随后添加 seal。
+4. 创建后立即加 `F_SEAL_SHRINK | F_SEAL_GROW`。若对端在握手后缩小文件，接收方的
+   映射会访问已被截断的页并触发 `SIGBUS`。接收端在检查尺寸之前还会验证这两个
+   seal，拒绝未封印或只封印了一部分的文件。
+
+### 7.2 MmapRegion 与镜像映射
+
+`MmapRegion` 是移动-only 的 RAII 类，析构时自动 `munmap`。它提供两种映射：
+
+| 方法 | 用途 | 失败时 |
+|---|---|---|
+| `Map(fd, size, prot, flags)` | 普通映射，整个文件一次 `mmap` | 保留原映射不变 |
+| `MapMirrored(fd, file_size, data_offset, capacity, prot, flags)` | 数据区镜像映射 | 调用方退化为 `Map` |
+
+`MapMirrored` 先预留 `file_size + capacity` 的虚拟地址范围（`PROT_NONE` 占位），
+再把文件的数据区紧邻映射两次（`MAP_FIXED` 覆盖预留区）。效果是：
+
+```text
+虚拟地址：[头部/填充页][数据区第一圈][数据区第二圈]
+文件内容：[0, data_offset)   [data_offset, data_offset+capacity) × 2
+```
+
+任何起点在数据区内、长度不超过 `capacity` 的窗口在虚拟地址上都是连续的，因此
+跨环尾的读写只需一次 `memcpy`，`Peek` 也只返回一段指针。`data_offset` 必须页
+对齐。镜像只改变本进程的地址视图，不增加环容量，也不复制数据；两端可以一端
+镜像、一端普通映射。
+
+`Mirrored()` 返回当前映射是否为镜像；`RingChannel` 据此在单段路径和两段式路径
+之间选择。
+
+### 7.3 双方都需要 PROT_WRITE
+
+读方除了读数据，还要写 `read_pos` 和 `reader_wait`。因此读写双方都必须以
+`PROT_READ | PROT_WRITE` 映射，这是 SPSC 环形缓冲区的固有要求。
+
+### 7.4 生命周期
+
+`close(fd)` 不会让已经建立的映射失效：fd 和 mmap 是对同一个内核对象的两种引用。
+只有所有 fd、映射和其他引用都释放后，物理页才会被回收。`UniqueFd` 和
+`MmapRegion` 的析构函数保证失败路径和正常路径都不泄露引用。
+
+## 8. 小结
+
+- `memfd_create` 创建一个由内核管理、可被多个进程引用的匿名内存文件；`ftruncate` 确定它的长度。
+- `mmap(MAP_SHARED)` 在本进程建立“虚拟地址 → 文件内容”的映射；两个进程的基址可以不同，但访问的是同一份对象。
+- `SCM_RIGHTS` 传递的是内核对象引用，不是 fd 编号；对端收到的 fd 编号可以不同。
+- 共享内存只解决“数据在哪里、如何访问”；可靠的消息通信还需要环的 `write_pos`/`read_pos` 发布协议。
 
 回看整个过程：**`memfd_create` 提供可共同引用的数据对象，`ftruncate` 确定大小，fd 传递让另一进程取得同一对象，`mmap(MAP_SHARED)` 让双方各自获得直接访问它的地址，环的同步协议让这些访问组成可靠的消息通信。**
 

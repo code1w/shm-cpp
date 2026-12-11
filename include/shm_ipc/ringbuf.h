@@ -345,6 +345,17 @@ class BatchWriter
 // ---------------------------------------------------------------------------
 
 /**
+ * @brief 环容量的缺省值（字节）
+ *
+ * 构建时可用 -DSHM_IPC_RING_CAPACITY=<字节数> 覆盖，CMake 侧对应
+ * SHM_IPC_RING_CAPACITY_KB。两端必须编译成同一个值：握手会校验对端 memfd
+ * 尺寸，不一致直接返回 kSizeMismatch，不会带着错误的环容量通信。
+ */
+#ifndef SHM_IPC_RING_CAPACITY
+#define SHM_IPC_RING_CAPACITY (4 * 1024 * 1024)
+#endif
+
+/**
  * @brief 无锁 SPSC 字节流环形缓冲区
  *
  * 所有操作均为静态方法，接受原始共享内存指针。
@@ -353,9 +364,9 @@ class BatchWriter
  * write_pos / read_pos 为单调递增字节偏移。
  * 物理偏移 = pos & (Capacity - 1)（Capacity 必须为 2 的幂）。
  *
- * @tparam Capacity 环形缓冲区容量（字节），必须为 2 的幂，默认 8MB
+ * @tparam Capacity 环形缓冲区容量（字节），必须为 2 的幂，默认 4MB
  */
-template <std::size_t Capacity = 8 * 1024 * 1024>
+template <std::size_t Capacity = SHM_IPC_RING_CAPACITY>
 class RingBuf
 {
     static_assert((Capacity & (Capacity - 1)) == 0, "Capacity must be a power of 2");

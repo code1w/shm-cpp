@@ -23,6 +23,14 @@ if(SHM_IPC_SANITIZE)
     add_link_options(-fsanitize=${SHM_IPC_SANITIZE})
 endif()
 
+# 环容量缺省值（KiB，必须为 2 的幂）。两端必须用同一个值构建：握手会校验对端
+# memfd 尺寸，不一致直接 kSizeMismatch。默认 4 MiB。环容量同时是"生产者最多能领先
+# 消费者多少"的上限：调大能吸收更多突发，但工作集随之变大、缓存局部性变差（实测
+# 8 MiB → 64 MiB 单向吞吐掉约一半）；调小则工作集更容易常驻缓存。
+set(SHM_IPC_RING_CAPACITY_KB "4096" CACHE STRING "Default ring buffer capacity in KiB (power of two)")
+math(EXPR SHM_IPC_RING_CAPACITY_BYTES "${SHM_IPC_RING_CAPACITY_KB} * 1024")
+add_compile_definitions(SHM_IPC_RING_CAPACITY=${SHM_IPC_RING_CAPACITY_BYTES}ULL)
+
 add_library(shm_ipc STATIC
     include/shm_ipc/common.cc
     include/shm_ipc/error.cc
@@ -47,6 +55,17 @@ target_link_libraries(bench_shm PRIVATE shm_ipc)
 
 add_executable(bench_batch bench/bench_batch.cpp)
 target_link_libraries(bench_batch PRIVATE shm_ipc)
+
+add_executable(bench_oneway bench/bench_oneway.cpp)
+target_link_libraries(bench_oneway PRIVATE shm_ipc)
+
+add_executable(bench_shard bench/bench_shard.cpp)
+target_link_libraries(bench_shard PRIVATE shm_ipc)
+
+# IO 线程 → 队列 → 业务线程 的端到端对比；队列用 3rd/concurrentqueue（header-only）
+add_executable(bench_pool bench/bench_pool.cpp)
+target_include_directories(bench_pool PRIVATE 3rd/concurrentqueue)
+target_link_libraries(bench_pool PRIVATE shm_ipc)
 
 add_executable(bench_codec bench/bench_codec.cpp)
 target_link_libraries(bench_codec PRIVATE shm_ipc)

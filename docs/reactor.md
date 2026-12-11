@@ -1,5 +1,10 @@
 # readiness 控制面与批量数据面
 
+> 一句话：Reactor 只负责回答“哪些 fd 就绪了”，握手、收发和批量收割都由调用方驱动。
+>
+> 读完你能得到什么：理解 Reactor、Channel、Acceptor、Connection 的职责边界；
+> 看懂事件驱动循环、零拷贝发送和批量收割如何配合。
+
 仓库的上层公共接口是 readiness 模型：`shm::Reactor`、`shm::Channel`、`shm::Endpoint`、`shm::Acceptor` 和 `shm::Connection`。Reactor 只回答"哪些 fd 就绪了"，由调用方决定做什么——没有回调、没有事件循环、没有完成队列、没有操作对象。保持 C++17、Linux、header-only，不依赖 Boost，也不要求协程。
 
 ## 分层与职责

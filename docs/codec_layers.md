@@ -1,5 +1,10 @@
 # 消息序列化分层架构
 
+> 一句话：codec 层把类型消息变成带 8 字节帧头的字节流，环层只负责搬运字节。
+>
+> 读完你能得到什么：说清应用结构体、payload 字节流和环内帧之间的关系；
+> 理解 Pod/protobuf 两种编码器的职责，以及零拷贝读取如何还原消息。
+
 ## 总览
 
 消息从用户侧的结构体到写入共享内存 ring buffer，经过三层处理。每层只关心自己的职责，通过明确的接口与上下层交互。
@@ -93,11 +98,35 @@ FrameReader 通过 `Peek` 窥探 ring 中的数据，解析 MsgHeader 确定帧�
 
 **这层不知道什么**：payload 里面装的是 POD 还是 protobuf、有没有 tag 前缀。
 
+#### 发送与读取的失败语义
+
+`Send(ch, payload, len, seq)` 返回 `0` 表示成功，`-1` 表示失败。失败原因包括环上
+空间不足、`len > kMaxWriteSize` 或 `payload` 为空指针。任一 `TryWrite` 失败时
+立即 `Cancel()` 丢弃未发布的数据，字节流保持完好，不会发布残缺帧。
+
+`FrameReader<BufSize, MaxBufSize>::TryRecv` 的返回值：
+
+| 返回值 | 含义 |
+|---|---|
+| `0` | 成功取得一帧 |
+| `-1` | 数据不足（帧头或 payload 尚未完整到达） |
+| `-2` | 帧跨环尾且超过显式配置的 `MaxBufSize`（默认不设上限，因此默认不会出现）；该帧被标记为待丢弃，下次自动跳过 |
+| `-3` | 帧头 `len` 非法（超过 `Capacity - 8`，永远不可能完整到达）；协议错误，`read_pos` 不动，调用方应断开连接 |
+
+快路径返回的 payload 指针指向 ring 内部，只在**下一次 `TryRecv`** 之前有效：
+下次调用才会推进 `read_pos`，释放上一帧占用的空间。需要跨调用保存时必须自行拷贝。
+慢路径（非镜像映射下帧跨环尾）会拷贝到内部回退缓冲区。模板参数 `BufSize` 是
+回退缓冲区的初始 `reserve`，`MaxBufSize` 是显式上限（默认不设）；缓冲区按需
+增长，发送端允许的大帧不会因固定缓冲区被误判为毒帧。
+
 ---
 
 ### 类型编解码层：message_codec.h
 
 **职责**：将具体类型序列化为 payload 字节、从 payload 反序列化回对象。定义 payload 的内部格式。codec 是一个编译期概念（`EncodedSize` / `Encode` / `Decode` 三个 noexcept 成员），`Connection` 的 `TrySend(const T&)` 以模板参数接收任意满足该概念的 codec，没有虚调用。
+
+`Connection` 的两个 convenience 接口把 codec 与帧层连接起来：`TrySend(value)` 直接
+把编码结果写入 ring 预留空间；`TryReceive(T*)` 解码到调用方持有的 `T` 对象。
 
 #### PodMessageCodec\<T\>
 
@@ -113,6 +142,7 @@ payload 格式：
 ```
 
 - `tag` 由 `SHM_IPC_REGISTER_POD(Type, value)`（`message_header.h`）在编译期绑定到 `TypeTag<T>`，接收时校验，不匹配返回 `kProtocol`
+- 宏展开后用 `static_assert` 强制要求 `std::is_trivially_copyable_v<T>`，未注册或不可平凡拷贝的类型在编译期即报错
 - 编码 = memcpy，解码 = memcpy；`Decode` 写入调用方传入的 `T&`，跨回调复用同一个对象，无逐消息堆分配
 
 #### ProtobufMessageCodec\<T\>
