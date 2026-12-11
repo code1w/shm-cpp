@@ -4,6 +4,7 @@
 
 当前目录：
 
+- `2026-12-11_bench_pool_full_sweep/` — `bench_pool` 零拷贝队列的完整扫描：256 B–256 KiB 固定包长、随机包长、10 KiB batch 对比、双 IO 线程与拷贝路径基线；所有轮次链路错误 0。
 - `2026-12-11_bench_pool_random_payload/` — `bench_pool` 零拷贝队列（1 业务 + 1 IO，4 MiB 环，batch=64，eventfd 通知）的随机包长测试：payload 在 256 B–256 KiB 间均匀随机，吞吐与流量按实际字节数统计，并与固定包长结果对照。
 - `2026-12-11_bench_pool_defer_flush/` — 零拷贝发布从每帧一次推迟到每批一次（`CommitSendDeferred()` + 整批一次 `NotifyPeer()`）：10 KiB 吞吐持平，读侧 CPU 与 `write_pos` release store 次数明显下降；256 KiB 与随机包长无变化。
 - `2026-12-11_bench_pool_ring4m/` — `bench_pool` 单向零拷贝链路（1 业务 + 1 IO，256 KiB，batch=64，eventfd 通知），默认环容量由 8MB 改为 4MB 后的吞吐、唤醒与 CPU 数据，附 1–64 MiB 环容量扫描；重复测量确认 2 MiB 因 TLB 覆盖最优，4 MiB 是支持 ~2 MiB 消息的最小容量。

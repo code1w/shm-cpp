@@ -1,0 +1,9 @@
+date: 2026-12-11
+commit: aa063dc4
+kernel: 3.10.0-1160.el7.x86_64
+cpu: Intel Xeon Gold 6226R @ 2.90GHz, 2 sockets x 16 cores, 64 hardware threads
+cache: L1d 32 KiB, L2 1 MiB, L3 22 MiB per socket
+compiler: gcc 11.2.0, CMAKE_BUILD_TYPE=Release
+benchmark: bench_pool, mode=1 (zero-copy queue), 4 MiB ring, eventfd notification
+topology: 1 business thread + 1 IO thread (or 2 IO threads + 2 connections), pinned to CPUs 10/14/26
+duration: 5 s per run, 200 ms warmup before the timed window
